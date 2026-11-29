@@ -4,7 +4,7 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
-## 0.11.2 — 2026-11-29: TheSportsDB in the background
+## 0.11.2 — 2026-11-29: TheSportsDB in the background; Activity page
 
 ### Changed
 - TheSportsDB lookups run in the background job, at the same time as TMDB, and
@@ -12,6 +12,9 @@ update.
   gone) and use what is already found; when new posters were found the guides
   are rebuilt, as with TMDB. They run without a TMDB key too.
 - The Activity page shows their progress under TMDB's.
+- Activity, Guide build: **Cancel** sits at the top right of the card, and the
+  guide being built says "in progress" instead of "not built yet" (or its
+  previous status).
 
 ### Fixed
 - Connections to TheSportsDB hang at times. A request now waits 10 seconds

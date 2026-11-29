@@ -619,6 +619,11 @@ pub fn sports_wanted(conn: &Connection) -> Result<Vec<String>> {
 
 // ---------------------------------------------------------------- runs
 
+/// The guide being built (call only while a build runs: an interrupted run looks the same).
+pub fn building_guide(conn: &Connection) -> Option<i64> {
+    conn.query_row("SELECT guide_id FROM runs WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).ok()
+}
+
 pub fn start_run(conn: &Connection, guide_id: i64, now: i64) -> Result<i64> {
     // We hold the build lock, so any unfinished run was interrupted.
     conn.execute(
@@ -792,6 +797,17 @@ mod tests {
             .query_row("SELECT COUNT(*), MAX(categories) FROM guide_programmes WHERE guide_id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!((n, c.as_str()), (1, r#"["Film","Movie"]"#));
+    }
+
+    #[test]
+    fn the_guide_being_built() {
+        let conn = open_memory();
+        conn.execute("INSERT INTO guides (name, slug, sort_order) VALUES ('A', 'a', 0), ('B', 'b', 1)", []).unwrap();
+        assert_eq!(building_guide(&conn), None);
+        let run = start_run(&conn, 2, 100).unwrap();
+        assert_eq!(building_guide(&conn), Some(2));
+        conn.execute("UPDATE runs SET finished_at = 200, ok = 1 WHERE id = ?1", [run]).unwrap();
+        assert_eq!(building_guide(&conn), None);
     }
 
     #[test]

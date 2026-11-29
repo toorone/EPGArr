@@ -913,4 +913,4 @@ p.mt06 { margin: 0.6rem 0 0; }
 p.mb06 { margin: 0 0 0.6rem; }
 p.mb08 { margin: 0 0 0.8rem; }
 #act-bar, #sp-bar { width: 0; }
-#upd-result.new-text { color: var(--accent); }
+#upd-result.new-text, .busy-text { color: var(--accent); }
