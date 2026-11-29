@@ -517,7 +517,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 {key_part}
 <div class="row"><div><label for="language">Language</label><select id="language" name="language">{language}</select><p class="hint">For titles and descriptions.</p></div>
 <div><label for="rating_country">Rating country</label><select id="rating_country" name="rating_country">{rating_country}</select><p class="hint">Whose age ratings to use.</p></div></div>
-<label class="check"><input type="checkbox" name="tmdb_background" value="1"{c_bg}> Keep looking up titles in the background until all are done</label>
+<label class="check"><input type="checkbox" name="tmdb_background" value="1"{c_bg}> Keep looking up titles and sports matches in the background until all are done</label>
 <p class="hint">Watch progress, Start or Pause on the <a href="activity">Activity</a> page.</p>
 <label class="check"><input type="checkbox" name="imdb_ratings" value="1"{c_imdb}> Add IMDb star ratings (e.g. 7.8/10) to matched programmes</label>
 <p class="hint">IMDb data is for personal, non-commercial use.</p>

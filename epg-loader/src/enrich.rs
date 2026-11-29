@@ -1,4 +1,5 @@
-//! `epg-loader enrich`: look up every TMDB title the guide still needs, with
+//! `epg-loader enrich`: look up every TMDB title (and, at the same time, every
+//! TheSportsDB match) the guide still needs, with
 //! no time budget, so a large guide gets fully enriched without the guide
 //! builds waiting for it. Results go into the same tmdb_cache table the build
 //! uses. When new results were found, a normal build runs so they show up.
@@ -20,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::tmdb::{LookupKey, Tmdb, TmdbCache};
+use crate::sportsdb;
 use crate::tvmaze;
 use crate::{
     acquire_named_lock, build_guides, cancel_requested, check_cancel, db, output, timeutil, watch_cancel, Cancelled,
@@ -32,6 +34,8 @@ pub const LOCK_FILE: &str = "enrich.lock";
 pub const STATUS_FILE: &str = "enrich_status.json";
 /// The dashboard's Stop button creates this file in the data dir.
 pub const CANCEL_FILE: &str = "enrich-cancel";
+/// Set for a run started with the Start button: it does not wait for a later try.
+pub const ENV_ASKED: &str = "EPG_ENRICH_ASKED";
 
 const STATUS_EVERY: Duration = Duration::from_secs(5);
 const MAX_LOGGED_ERRORS: usize = 20;
@@ -130,7 +134,7 @@ fn write_status(data_dir: &Path, st: &mut EnrichStatus) {
 /// Start `epg-loader enrich` in the background when TMDB titles are pending
 /// and it is not running yet. Called by the schedule and by watch mode.
 pub fn maybe_spawn(conn: &Connection, cfg: &Config, data_dir: &Path, output_dir: Option<&Path>) {
-    if !cfg.tmdb_background || cfg.tmdb_api_key.is_empty() {
+    if !cfg.tmdb_background {
         return;
     }
     let st = read_status(data_dir);
@@ -149,7 +153,8 @@ pub fn maybe_spawn(conn: &Connection, cfg: &Config, data_dir: &Path, output_dir:
         .sum();
     // Pending titles left, or a run that never finished (killed, rebooted).
     let unfinished = st.pending > 0 || (st.running && st.state != "done");
-    if build_left == 0 && !unfinished {
+    let titles = !cfg.tmdb_api_key.is_empty() && (build_left > 0 || unfinished);
+    if !titles && !sports_due(conn, cfg, data_dir) {
         return;
     }
     // A free lock means it is not running. Release it before the child takes it.
@@ -158,9 +163,43 @@ pub fn maybe_spawn(conn: &Connection, cfg: &Config, data_dir: &Path, output_dir:
         _ => return,
     }
     match spawn(data_dir, output_dir) {
-        Ok(()) => println!("▶ Background TMDB lookups: started"),
-        Err(e) => eprintln!("warning: could not start background TMDB lookups: {e:#}"),
+        Ok(()) => println!("▶ Background lookups: started"),
+        Err(e) => eprintln!("warning: could not start background lookups: {e:#}"),
     }
+}
+
+/// Are there matches to look up at TheSportsDB (and is it not being left alone for now)?
+fn sports_due(conn: &Connection, cfg: &Config, data_dir: &Path) -> bool {
+    let now = timeutil::now_unix();
+    if !cfg.sportsdb || sportsdb::read_status(data_dir).retry_at > now {
+        return false;
+    }
+    match (db::sports_wanted(conn), sportsdb::Cache::load(conn)) {
+        (Ok(w), Ok(c)) => w.iter().any(|q| !c.is_fresh(q, now)),
+        _ => false,
+    }
+}
+
+/// TheSportsDB next to the TMDB lookups. Returns how many posters are new.
+async fn sports_pass(conn: &Connection, cfg: &Config, opts: Opts) -> Result<usize> {
+    let asked = std::env::var_os(ENV_ASKED).is_some();
+    if opts.no_tmdb || !(sports_due(conn, cfg, &cfg.base_dir) || (asked && cfg.sportsdb)) {
+        return Ok(0);
+    }
+    let url = format!("{}/{}/searchevents.php", cfg.sportsdb_url.trim_end_matches('/'), cfg.sportsdb_key.trim());
+    sportsdb::run(conn, &cfg.base_dir, &url, &sportsdb::Pace::default()).await
+}
+
+/// TMDB and TVmaze, when there is a TMDB key.
+async fn titles_pass(conn: &Connection, cfg: &Config, opts: Opts, st: &mut EnrichStatus) -> Result<usize> {
+    if cfg.tmdb_api_key.is_empty() && cfg.sportsdb {
+        st.message = "No TMDB key is set; only TheSportsDB is looked up".into();
+        write_status(&cfg.base_dir, st);
+        return Ok(0);
+    }
+    let n = lookup_all(conn, cfg, opts, st).await?;
+    write_status(&cfg.base_dir, st);
+    Ok(n)
 }
 
 fn spawn(data_dir: &Path, output_dir: Option<&Path>) -> Result<()> {
@@ -201,11 +240,22 @@ pub async fn run(conn: &Connection, cfg: &Config, opts: Opts) -> Result<Outcome>
         ..Default::default()
     };
     write_status(dir, &mut st);
-    println!("epg-loader {} background TMDB lookups started", env!("CARGO_PKG_VERSION"));
+    println!("epg-loader {} background lookups started", env!("CARGO_PKG_VERSION"));
 
     let watcher = tokio::spawn(watch_cancel(flag.clone()));
-    let result = lookup_all(conn, cfg, opts, &mut st).await;
+    // At the same time: TheSportsDB's pace must not hold up TMDB, nor the other way round.
+    let (titles, sports) = tokio::join!(titles_pass(conn, cfg, opts, &mut st), sports_pass(conn, cfg, opts));
     watcher.abort();
+    let sports = match sports {
+        Ok(n) => n,
+        Err(e) if e.downcast_ref::<Cancelled>().is_some() => 0,
+        Err(e) => {
+            eprintln!("warning: TheSportsDB: {e:#}");
+            0
+        }
+    };
+    // A Stop while only TheSportsDB was left is a Stop too.
+    let result = titles.and_then(|n| check_cancel().map(|()| n + sports));
     std::fs::remove_file(&flag).ok();
     st.finished_unix = timeutil::now_unix();
     let found = match result {
@@ -231,18 +281,18 @@ pub async fn run(conn: &Connection, cfg: &Config, opts: Opts) -> Result<Outcome>
 
     if found > 0 && !opts.dry_run {
         st.state = "building".into();
-        st.message = format!("Rebuilding the guide with {found} new TMDB results");
+        st.message = format!("Rebuilding the guide with {found} new results");
         write_status(dir, &mut st);
         println!("{}", st.message);
-        let mut note = format!("{found} new TMDB results are waiting for the next scheduled build");
+        let mut note = format!("{found} new results are waiting for the next scheduled build");
         for _ in 0..BUILD_WAIT_STEPS {
             match build_guides(conn, cfg, None, false, opts).await {
                 Ok(Outcome::Built) => {
-                    note = format!("{found} new TMDB results were added to the guides");
+                    note = format!("{found} new results were added to the guides");
                     break;
                 }
                 Ok(Outcome::Busy) => {
-                    st.message = format!("Waiting for the running build to finish, then adding {found} new TMDB results");
+                    st.message = format!("Waiting for the running build to finish, then adding {found} new results");
                     write_status(dir, &mut st);
                     tokio::time::sleep(BUILD_WAIT_STEP).await;
                 }
@@ -262,7 +312,7 @@ pub async fn run(conn: &Connection, cfg: &Config, opts: Opts) -> Result<Outcome>
     st.state = "done".into();
     st.finished_unix = timeutil::now_unix();
     write_status(dir, &mut st);
-    println!("Background TMDB lookups finished: {}", st.message);
+    println!("Background lookups finished: {}", st.message);
     Ok(Outcome::Built)
 }
 

@@ -3,22 +3,91 @@
 //! are looked up as events, and the event's poster or thumbnail is used.
 //! Results are kept in the sportsdb_cache table. The free tier allows about
 //! 30 requests a minute; we stay below that.
+//!
+//! The lookups run in the background job (enrich), next to TMDB; builds only
+//! use what is in the cache. Connections to the site hang at times, so a
+//! request is given up early, tried once more, and after several failures in
+//! a row the lookups pause for a few minutes.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::Result;
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::time::Duration;
 
 use crate::timeutil;
 
-/// Time between requests (about 27 a minute).
-const GAP: Duration = Duration::from_millis(2_200);
-const BACKOFF: Duration = Duration::from_secs(30);
 const FOUND_TTL: i64 = 3 * 86_400;
 const NOT_FOUND_TTL: i64 = 14 * 86_400;
-const SAVE_BATCH: usize = 25;
+/// Progress for the Activity page, in the data dir.
+pub const STATUS_FILE: &str = "sports_status.json";
+const MAX_LOGGED: usize = 20;
+/// Given up for now: the schedule tries again after this many seconds.
+const TRY_AGAIN: i64 = 30 * 60;
+
+/// How patient the lookups are (tests use shorter times).
+#[derive(Clone)]
+pub struct Pace {
+    /// Time between requests (about 27 a minute).
+    pub gap: Duration,
+    /// One request may take this long.
+    pub request: Duration,
+    /// A request that failed is tried once more after this.
+    pub retry: Duration,
+    /// The site said "too many requests": wait this long.
+    pub limited: Duration,
+    /// After this many lookups in a row without an answer ...
+    pub in_a_row: usize,
+    /// ... wait this long, at most `pauses` times.
+    pub pause: Duration,
+    pub pauses: usize,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Pace {
+            gap: Duration::from_millis(2_200),
+            request: Duration::from_secs(10),
+            retry: Duration::from_secs(3),
+            limited: Duration::from_secs(60),
+            in_a_row: 3,
+            pause: Duration::from_secs(300),
+            pauses: 3,
+        }
+    }
+}
+
+/// How the lookups are doing (sports_status.json).
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Status {
+    /// "", running, paused, done, stopped or failed
+    pub state: String,
+    pub message: String,
+    /// Looked up and found in this (or the last) run.
+    pub done: usize,
+    pub found: usize,
+    pub total: usize,
+    /// The schedule leaves it alone until then (unix time).
+    pub retry_at: i64,
+    pub updated_unix: i64,
+}
+
+pub fn read_status(dir: &Path) -> Status {
+    std::fs::read(dir.join(STATUS_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_status(dir: &Path, st: &mut Status) {
+    st.updated_unix = timeutil::now_unix();
+    let r = serde_json::to_vec_pretty(st)
+        .map_err(anyhow::Error::from)
+        .and_then(|b| crate::output::write_atomic(&dir.join(STATUS_FILE), &b));
+    if let Err(e) = r {
+        eprintln!("warning: could not write {STATUS_FILE}: {e:#}");
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Event {
@@ -52,6 +121,12 @@ impl Cache {
     /// The poster for this event query, if one was found.
     pub fn poster(&self, query: &str) -> Option<&str> {
         self.entries.get(query).filter(|e| e.found).and_then(|e| e.poster.as_deref())
+    }
+
+    /// (wanted, looked up, found) for these queries.
+    pub fn counts(&self, wanted: &[String], now: i64) -> (usize, usize, usize) {
+        let fresh: Vec<&String> = wanted.iter().filter(|q| self.is_fresh(q, now)).collect();
+        (wanted.len(), fresh.len(), fresh.iter().filter(|q| self.poster(q).is_some()).count())
     }
 
     pub fn is_fresh(&self, query: &str, now: i64) -> bool {
@@ -132,86 +207,187 @@ fn pick_event(v: &Value, now: i64) -> Event {
     }
 }
 
-enum Answer {
-    Event(Event),
-    RateLimited,
+#[derive(Debug)]
+enum Failed {
+    /// 429
+    Limited,
+    /// 401 or 403
+    Refused(u16),
+    /// No usable answer, in words (never the address: it holds the key).
+    Trouble(String),
 }
 
-async fn lookup(client: &reqwest::Client, url: &str, query: &str) -> Result<Answer> {
+fn why(e: &reqwest::Error, p: &Pace) -> String {
+    if e.is_timeout() {
+        format!("timed out after {} s", p.request.as_secs())
+    } else if e.is_connect() {
+        "could not connect".into()
+    } else {
+        "the connection broke".into()
+    }
+}
+
+async fn request(client: &reqwest::Client, url: &str, query: &str, p: &Pace) -> Result<Event, Failed> {
     let now = timeutil::now_unix();
-    let r = client
-        .get(url)
-        .query(&[("e", query)])
-        .timeout(Duration::from_secs(20))
-        .send()
-        .await
-        .map_err(|e| anyhow!("TheSportsDB: {}", e.without_url()))?;
+    let r = client.get(url).query(&[("e", query)]).send().await.map_err(|e| Failed::Trouble(why(&e, p)))?;
     match r.status().as_u16() {
-        429 => Ok(Answer::RateLimited),
-        s if !(200..300).contains(&s) => bail!("TheSportsDB: HTTP {s}"),
+        429 => Err(Failed::Limited),
+        s @ (401 | 403) => Err(Failed::Refused(s)),
+        s if !(200..300).contains(&s) => Err(Failed::Trouble(format!("HTTP {s}"))),
         _ => {
-            let body = r.bytes().await.map_err(|e| anyhow!("TheSportsDB: {}", e.without_url()))?;
+            let body = r.bytes().await.map_err(|e| Failed::Trouble(why(&e, p)))?;
             // The free tier answers an unknown event with an empty body or {"event":null}.
             let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            Ok(Answer::Event(pick_event(&v, now)))
+            Ok(pick_event(&v, now))
         }
     }
 }
 
-/// Look the events up one by one, politely, until done, `deadline` or a cancel.
-/// Returns (looked up, found).
-pub async fn lookup_all(
-    client: &reqwest::Client,
-    url: &str,
-    cache: &mut Cache,
-    conn: &Connection,
-    queries: Vec<String>,
-    deadline: Option<Instant>,
-    cancel: &AtomicBool,
-) -> (usize, usize) {
-    let (mut done, mut found, mut errors) = (0usize, 0usize, 0usize);
-    for q in queries {
-        if cancel.load(Ordering::Relaxed) || deadline.is_some_and(|d| Instant::now() >= d) {
-            break;
+/// One lookup: a request without an answer is tried once more.
+async fn lookup(client: &reqwest::Client, url: &str, query: &str, p: &Pace) -> Result<Event, Failed> {
+    match request(client, url, query, p).await {
+        Err(Failed::Trouble(_)) => {
+            tokio::time::sleep(p.retry).await;
+            request(client, url, query, p).await
         }
-        tokio::time::sleep(GAP).await;
-        let mut answer = lookup(client, url, &q).await;
-        if matches!(answer, Ok(Answer::RateLimited)) {
-            tokio::time::sleep(BACKOFF).await;
-            answer = lookup(client, url, &q).await;
+        r => r,
+    }
+}
+
+/// Look up every match the guides need that is not in the cache yet, saving
+/// each result at once. Returns how many posters are new or changed.
+pub async fn run(conn: &Connection, dir: &Path, url: &str, p: &Pace) -> Result<usize> {
+    let mut st = Status { state: "running".into(), ..Default::default() };
+    let r = tokio::select! {
+        r = work(conn, dir, url, p, &mut st) => Some(r),
+        _ = crate::cancel_requested() => None,
+    };
+    match r {
+        Some(Ok(n)) => Ok(n),
+        Some(Err(e)) => {
+            st.state = "failed".into();
+            st.message = format!("{e:#}");
+            st.retry_at = timeutil::now_unix() + TRY_AGAIN;
+            write_status(dir, &mut st);
+            Err(e)
         }
-        match answer {
-            Ok(Answer::Event(e)) => {
-                done += 1;
+        None => {
+            st.state = "stopped".into();
+            st.message = "Stopped; the results so far are saved".into();
+            write_status(dir, &mut st);
+            crate::check_cancel()?;
+            Ok(0)
+        }
+    }
+}
+
+async fn work(conn: &Connection, dir: &Path, url: &str, p: &Pace, st: &mut Status) -> Result<usize> {
+    let mut cache = Cache::load(conn)?;
+    let now = timeutil::now_unix();
+    let mut todo: VecDeque<String> = crate::db::sports_wanted(conn)?.into_iter().filter(|q| !cache.is_fresh(q, now)).collect();
+    st.total = todo.len();
+    if todo.is_empty() {
+        st.state = "done".into();
+        st.message = "Every match is already looked up".into();
+        write_status(dir, st);
+        return Ok(0);
+    }
+    st.message = format!("Looking up {} matches", st.total);
+    write_status(dir, st);
+    println!("TheSportsDB: {} matches to look up in the background", st.total);
+    let client = reqwest::Client::builder()
+        .user_agent(concat!("epg-loader/", env!("CARGO_PKG_VERSION")))
+        .timeout(p.request)
+        // A connection that works is kept for the next lookups.
+        .pool_idle_timeout(Duration::from_secs(90))
+        .build()?;
+    let (mut new, mut in_a_row, mut pauses, mut logged) = (0usize, 0usize, 0usize, 0usize);
+    let mut again: HashMap<String, usize> = HashMap::new();
+    let mut left_over = 0usize;
+    while let Some(q) = todo.pop_front() {
+        tokio::time::sleep(p.gap).await;
+        let failed = match lookup(&client, url, &q, p).await {
+            Ok(e) => {
+                in_a_row = 0;
+                st.done += 1;
                 if e.found {
-                    found += 1;
+                    st.found += 1;
+                    if cache.poster(&q) != e.poster.as_deref() {
+                        new += 1;
+                    }
                 }
                 cache.insert(q, e);
-            }
-            Ok(Answer::RateLimited) => {}
-            Err(e) => {
-                // A refused key fails every lookup the same way: say so once and stop.
-                let msg = format!("{e:#}");
-                if msg.ends_with("HTTP 401") || msg.ends_with("HTTP 403") {
-                    eprintln!("warning: TheSportsDB refused the API key ({}); check it in Settings › Artwork & info", &msg[msg.len() - 8..]);
-                    break;
+                cache.save(conn)?;
+                st.message = format!("Looked up {} of {} matches, {} found", st.done, st.total, st.found);
+                if st.done % 50 == 0 {
+                    println!("TheSportsDB: {} of {} looked up, {} found", st.done, st.total, st.found);
                 }
-                errors += 1;
-                if errors <= 5 {
-                    eprintln!("warning: {msg}");
+                write_status(dir, st);
+                continue;
+            }
+            Err(f) => f,
+        };
+        in_a_row += 1;
+        match failed {
+            Failed::Refused(code) => {
+                st.state = "failed".into();
+                st.message = format!("TheSportsDB refused the API key (HTTP {code}); check it in Settings › Artwork & info");
+                st.retry_at = timeutil::now_unix() + TRY_AGAIN;
+                eprintln!("warning: {}", st.message);
+                write_status(dir, st);
+                return Ok(new);
+            }
+            Failed::Limited => {
+                println!("TheSportsDB: request limit reached; waiting {} s", p.limited.as_secs());
+                st.state = "paused".into();
+                st.message = format!("Request limit reached; waiting {} s", p.limited.as_secs());
+                write_status(dir, st);
+                tokio::time::sleep(p.limited).await;
+            }
+            Failed::Trouble(why) => {
+                logged += 1;
+                if logged <= MAX_LOGGED {
+                    eprintln!("warning: TheSportsDB: {why}, also on a second try ({})", q.replace('_', " "));
                 }
             }
         }
-        if cache.pending.len() >= SAVE_BATCH {
-            if let Err(e) = cache.save(conn) {
-                eprintln!("warning: saving the TheSportsDB cache: {e:#}");
-            }
+        // To the back of the line, three times at most.
+        let n = again.entry(q.clone()).or_default();
+        *n += 1;
+        if *n < 3 {
+            todo.push_back(q);
+        } else {
+            left_over += 1;
         }
+        if in_a_row >= p.in_a_row {
+            if pauses >= p.pauses {
+                st.state = "failed".into();
+                st.message = format!("TheSportsDB does not answer; {} of {} looked up, the rest is tried again later", st.done, st.total);
+                st.retry_at = timeutil::now_unix() + TRY_AGAIN;
+                eprintln!("warning: {}", st.message);
+                write_status(dir, st);
+                return Ok(new);
+            }
+            pauses += 1;
+            in_a_row = 0;
+            let mins = p.pause.as_secs().div_ceil(60);
+            st.state = "paused".into();
+            st.message = format!("No answer {} times in a row; pausing for {mins} minutes", p.in_a_row);
+            println!("TheSportsDB: {}", st.message);
+            write_status(dir, st);
+            tokio::time::sleep(p.pause).await;
+        }
+        st.state = "running".into();
     }
-    if let Err(e) = cache.save(conn) {
-        eprintln!("warning: saving the TheSportsDB cache: {e:#}");
+    st.state = "done".into();
+    st.message = format!("Looked up {} matches, {} found", st.done, st.found);
+    if left_over > 0 {
+        st.message = format!("{}; {left_over} failed and are tried again later", st.message);
+        st.retry_at = timeutil::now_unix() + TRY_AGAIN;
     }
-    (done, found)
+    println!("TheSportsDB: {}", st.message);
+    write_status(dir, st);
+    Ok(new)
 }
 
 #[cfg(test)]
@@ -226,6 +402,80 @@ mod tests {
         assert_eq!(event_query("Liverpool vs Everton - Live").as_deref(), Some("Liverpool_vs_Everton"));
         assert_eq!(event_query("SportsCenter"), None);
         assert_eq!(event_query("Match of the Day"), None);
+    }
+
+    /// A site that answers (true) or hangs (false) per connection, in turn.
+    async fn site(plan: Vec<bool>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/searchevents.php", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut n = 0;
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let ok = plan.get(n).copied().unwrap_or(true);
+                n += 1;
+                tokio::spawn(async move {
+                    let mut b = [0; 1024];
+                    let _ = s.read(&mut b).await;
+                    if !ok {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                    }
+                    let body = r#"{"event":[{"dateEvent":"2024-05-01","strPoster":"https://p/new.jpg"}]}"#;
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+                });
+            }
+        });
+        url
+    }
+
+    fn quick() -> Pace {
+        let ms = Duration::from_millis;
+        Pace { gap: ms(1), request: ms(300), retry: ms(5), limited: ms(5), in_a_row: 2, pause: ms(400), pauses: 1 }
+    }
+
+    fn wanting(n: usize, name: &str) -> (Connection, std::path::PathBuf) {
+        let conn = crate::db::open_memory();
+        conn.execute("INSERT INTO guides (name, slug, sort_order, enabled) VALUES ('A', 'a', 0, 1)", []).unwrap();
+        let w = (0..n).map(|i| (format!("H{i}_vs_A{i}"), i as i64)).collect();
+        crate::db::set_sports_wanted(&conn, 1, &w).unwrap();
+        let dir = std::env::temp_dir().join(format!("epgarr-sdb-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        (conn, dir)
+    }
+
+    #[tokio::test]
+    async fn hanging_connections_are_retried_then_paused() {
+        // 1st lookup: hangs, second try works. 2nd and 3rd: hang twice each -> pause. Then all works.
+        let url = site(vec![false, true, false, false, false, false]).await;
+        let (conn, dir) = wanting(4, "ok");
+        let t = std::time::Instant::now();
+        assert_eq!(run(&conn, &dir, &url, &quick()).await.unwrap(), 4);
+        assert!(t.elapsed() >= Duration::from_millis(5 * 300 + 400), "{:?}", t.elapsed());
+        let st = read_status(&dir);
+        assert_eq!((st.state.as_str(), st.done, st.found, st.total, st.retry_at), ("done", 4, 4, 4, 0));
+        let wanted = crate::db::sports_wanted(&conn).unwrap();
+        assert_eq!(wanted[0], "H0_vs_A0", "soonest first");
+        assert_eq!(Cache::load(&conn).unwrap().counts(&wanted, timeutil::now_unix()), (4, 4, 4));
+        // Nothing left to do, and nothing new to build for.
+        assert_eq!(run(&conn, &dir, &url, &quick()).await.unwrap(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dead_site_is_left_alone_and_results_are_kept() {
+        let mut plan = vec![true];
+        plan.extend(vec![false; 50]);
+        let url = site(plan).await;
+        let (conn, dir) = wanting(6, "dead");
+        assert_eq!(run(&conn, &dir, &url, &quick()).await.unwrap(), 1);
+        let st = read_status(&dir);
+        assert_eq!((st.state.as_str(), st.done), ("failed", 1));
+        assert!(st.retry_at > timeutil::now_unix());
+        assert_eq!(Cache::load(&conn).unwrap().entries.len(), 1, "saved as it goes");
+        let e = request(&reqwest::Client::builder().timeout(Duration::from_millis(100)).build().unwrap(), &url, "x", &Pace::default()).await;
+        assert!(matches!(e, Err(Failed::Trouble(m)) if m == "timed out after 10 s"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

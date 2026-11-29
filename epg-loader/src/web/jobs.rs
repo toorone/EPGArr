@@ -1,5 +1,5 @@
 //! Background work started from the pages: guide builds, connection tests and
-//! the background TMDB lookups run as child processes of this program, with
+//! the background lookups run as child processes of this program, with
 //! their output in <data dir>/logs/<name>.log.
 
 use std::path::{Path, PathBuf};
@@ -249,19 +249,20 @@ pub fn guide_check(app: &App, slug: &str) -> Option<(bool, String, i64)> {
     ))
 }
 
-/// Start the background TMDB lookups (they take enrich.lock themselves).
+/// Start the background lookups (they take enrich.lock themselves).
 pub fn start_enrich(app: &App) -> String {
     if enrich_running(app) {
-        return "Background TMDB lookups are already running.".into();
+        return "Background lookups are already running.".into();
     }
     let _ = std::fs::remove_file(app.data_dir.join(crate::enrich::CANCEL_FILE));
-    println!("▶ Background TMDB lookups: started from the pages");
+    println!("▶ Background lookups: started from the pages");
     let r = std::process::Command::new(program())
         .arg("--data-dir")
         .arg(&app.data_dir)
         .arg("--output-dir")
         .arg(&app.output_dir)
         .arg("enrich")
+        .env(crate::enrich::ENV_ASKED, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
@@ -281,7 +282,7 @@ pub fn start_enrich(app: &App) -> String {
 /// Ask the background lookups to stop (they save what they have).
 pub async fn stop_enrich(app: &App) -> String {
     if !enrich_running(app) {
-        return "Background TMDB lookups are not running.".into();
+        return "Background lookups are not running.".into();
     }
     let _ = std::fs::write(app.data_dir.join(crate::enrich::CANCEL_FILE), timeutil::now_unix().to_string());
     for _ in 0..16 {

@@ -258,9 +258,9 @@ struct Status {
     tvmaze_lookups: usize,
     /// Series left for the background lookups because the TVmaze time budget ran out.
     tvmaze_deferred: usize,
-    /// Posters from TheSportsDB (included in posters_added), and matches looked up there.
+    /// Posters from TheSportsDB (included in posters_added), and matches still to look up there.
     posters_from_sportsdb: usize,
-    sportsdb_lookups: usize,
+    sportsdb_pending: usize,
     /// Size of the written guide files.
     xml_bytes: usize,
     gz_bytes: usize,
@@ -382,11 +382,11 @@ async fn main() -> ExitCode {
             match enrich::run(&conn, &cfg, opts).await {
                 Ok(Outcome::Built) => ExitCode::SUCCESS,
                 Ok(Outcome::Busy) => {
-                    eprintln!("background TMDB lookups are already running; not starting a second one");
+                    eprintln!("background lookups are already running; not starting a second one");
                     ExitCode::from(3)
                 }
                 Err(e) if e.downcast_ref::<Cancelled>().is_some() => {
-                    println!("Background TMDB lookups stopped; the results so far are saved");
+                    println!("Background lookups stopped; the results so far are saved");
                     ExitCode::from(130)
                 }
                 Err(e) => {
@@ -1017,6 +1017,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     // TheSportsDB event query for sports matches without a poster ("Arsenal_vs_Chelsea").
     let mut prog_sports: Vec<Option<String>> = Vec::with_capacity(scan.programmes.len());
     let mut wanted: HashMap<String, LookupKey> = HashMap::new();
+    let mut sports_first: HashMap<String, i64> = HashMap::new();
     // Earliest start per lookup key, so the soonest-airing titles go first.
     let mut first_start: HashMap<String, i64> = HashMap::new();
     let mut skipped_titles: HashSet<String> = HashSet::new();
@@ -1061,6 +1062,10 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
                 }
             }
         }
+        if let Some(q) = &sq {
+            let t = start_at.unwrap_or(i64::MAX);
+            sports_first.entry(q.clone()).and_modify(|e: &mut i64| *e = (*e).min(t)).or_insert(t);
+        }
         prog_sports.push(sq);
         plans.push(plan);
         prog_keys.push(key);
@@ -1068,6 +1073,9 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
 
     // The background lookups work from this list instead of reading the source again.
     if !opts.dry_run {
+        if let Err(e) = db::set_sports_wanted(conn, target.id, &sports_first) {
+            warnings.push(format!("saving the matches for the background lookups: {e:#}"));
+        }
         if let Err(e) = db::set_wanted(conn, target.id, &wanted, &first_start) {
             warnings.push(format!("saving the titles for the background lookups: {e:#}"));
         }
@@ -1207,27 +1215,15 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     }
     check_cancel()?;
 
-    // TheSportsDB: posters for sports matches (TMDB skips sports).
-    let mut sdb = sportsdb::Cache::load(conn)?;
-    let mut sportsdb_lookups = 0usize;
-    if cfg.sportsdb && !opts.no_tmdb {
+    // TheSportsDB: posters for sports matches (TMDB skips sports). Looked up in the background.
+    let sdb = sportsdb::Cache::load(conn)?;
+    let sportsdb_pending = {
         let now_i = timeutil::now_unix();
-        let mut seen: HashSet<String> = HashSet::new();
-        let todo: Vec<String> = prog_sports
-            .iter()
-            .flatten()
-            .filter(|q| !sdb.is_fresh(q, now_i))
-            .filter(|q| seen.insert((*q).clone()))
-            .cloned()
-            .collect();
-        if !todo.is_empty() {
-            println!("TheSportsDB: {} matches to look up (up to {}s)", todo.len(), cfg.sportsdb_time_budget);
-            let url = format!("{}/{}/searchevents.php", cfg.sportsdb_url.trim_end_matches('/'), cfg.sportsdb_key.trim());
-            let deadline = Instant::now() + Duration::from_secs(cfg.sportsdb_time_budget);
-            let (n, f) = sportsdb::lookup_all(&client, &url, &mut sdb, conn, todo, Some(deadline), &CANCEL).await;
-            println!("TheSportsDB: {n} looked up, {f} found");
-            sportsdb_lookups = n;
-        }
+        let todo: HashSet<&String> = prog_sports.iter().flatten().filter(|q| !sdb.is_fresh(q, now_i)).collect();
+        todo.len()
+    };
+    if sportsdb_pending > 0 {
+        println!("TheSportsDB: {sportsdb_pending} matches left for the background lookups");
     }
     // The TMDB results are saved above, so stopping here loses nothing.
     check_cancel()?;
@@ -1403,7 +1399,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         tvmaze_lookups,
         tvmaze_deferred,
         posters_from_sportsdb: posters_sportsdb,
-        sportsdb_lookups,
+        sportsdb_pending,
         xml_bytes,
         gz_bytes,
         errors_total: errors.total,

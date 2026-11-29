@@ -1,4 +1,4 @@
-//! The Activity page (activity): background TMDB lookups and guide builds, live.
+//! The Activity page (activity): background lookups and guide builds, live.
 
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -15,10 +15,18 @@ pub fn data(app: &Shared) -> Value {
     let e = crate::enrich::read_status(&app.data_dir);
     let active = jobs::enrich_running(app);
     let (mut cached, mut matched, mut tvmaze, mut sports) = (0i64, 0i64, 0i64, 0i64);
+    let sdb = crate::sportsdb::read_status(&app.data_dir);
+    let (mut sp_total, mut sp_done, mut sp_found) = (0usize, 0usize, 0usize);
+    let sp_on = settings(app).get("sportsdb").map_or(true, |v| v != "0");
     if let Ok(conn) = app.db() {
         if let Ok((n, f)) = conn.query_row("SELECT COUNT(*), COALESCE(SUM(found), 0) FROM tmdb_cache", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))) {
             cached = n;
             matched = f;
+        }
+        if sp_on {
+            if let (Ok(w), Ok(c)) = (db::sports_wanted(&conn), crate::sportsdb::Cache::load(&conn)) {
+                (sp_total, sp_done, sp_found) = c.counts(&w, crate::timeutil::now_unix());
+            }
         }
         tvmaze = conn.query_row("SELECT COUNT(*) FROM tvmaze_cache WHERE found = 1", [], |r| r.get(0)).unwrap_or(0);
         sports = conn.query_row("SELECT COUNT(*) FROM sportsdb_cache WHERE found = 1", [], |r| r.get(0)).unwrap_or(0);
@@ -56,6 +64,12 @@ pub fn data(app: &Shared) -> Value {
         "not_found": cached - matched,
         "tvmaze": tvmaze,
         "sports": sports,
+        "sports_on": sp_on,
+        "sports_total": sp_total,
+        "sports_done": sp_done,
+        "sports_found": sp_found,
+        "sports_state": if active { sdb.state.as_str() } else if sdb.state == "running" || sdb.state == "paused" { "" } else { sdb.state.as_str() },
+        "sports_message": if sp_total > sp_done || active { sdb.message.as_str() } else { "" },
         "recent": serde_json::to_value(&e.recent).unwrap_or(json!([])),
         "log": jobs::tail(&super::logfile::log_path(&app.data_dir), 400),
         "build_running": jobs::build_running(app),
@@ -114,7 +128,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         format!(r#"<table class="compact act-guides"><thead><tr><th>Guide</th><th>Status</th><th>Last update</th><th>Channels</th><th></th></tr></thead><tbody>{rows}</tbody></table>"#)
     };
     let body = format!(
-        r#"<div class="card act-main full" id="act"><div class="act-head"><div><span class="act-state" id="act-state">…</span><p class="muted act-msg" id="act-msg"></p></div><div class="act-controls"><form method="post" class="inline" id="f-start">{csrf}<input type="hidden" name="action" value="enrich_start"><button>Start</button></form><form method="post" class="inline" id="f-pause" hidden>{csrf}<input type="hidden" name="action" value="enrich_stop"><button class="ghost">Pause</button></form></div></div><div class="progress act-progress" role="progressbar" aria-label="TMDB titles looked up" aria-valuemin="0" aria-valuemax="100"><span id="act-bar"></span></div><div class="act-figures"><div><strong id="act-done">0</strong> of <span id="act-titles">0</span> titles <span class="muted">(<span id="act-pct">0</span>%)</span></div><div><strong id="act-rate">–</strong> <span class="muted">titles/s</span></div><div title="An estimate from the current speed"><strong id="act-eta">–</strong> <span class="muted">est. left</span></div><div class="muted" id="act-updated"></div></div>{resume}</div><section class="tiles act-counts full"><div class="tile"><div class="label">Cached</div><div class="value" id="c-cached">0</div><div class="note">titles in the TMDB cache</div></div><div class="tile"><div class="label">Matched</div><div class="value" id="c-matched">0</div><div class="note">found on TMDB</div></div><div class="tile"><div class="label">Not found</div><div class="value" id="c-notfound">0</div><div class="note">no TMDB match</div></div><div class="tile"><div class="label">TVmaze</div><div class="value" id="c-tvmaze">0</div><div class="note">series found there</div></div><div class="tile"><div class="label">TheSportsDB</div><div class="value" id="c-sports">0</div><div class="note">matches found there</div></div><div class="tile"><div class="label">Pending</div><div class="value" id="c-pending">0</div><div class="note">still to look up</div></div><div class="tile"><div class="label">Skipped</div><div class="value" id="c-skipped">0</div><div class="note">news, sports, filler</div></div></section><div class="card full"><h2>{grid}Recently looked up</h2><div class="act-recent" id="act-recent"><p class="muted">Nothing yet.</p></div></div><div class="card full" id="act-build"><h2>{tv}Guide build</h2><p id="act-build-text" class="muted">No guide build is running.</p><div id="act-build-cancel" hidden><form method="post" class="inline cancel-form" data-confirm="Stop the running task?">{csrf}<input type="hidden" name="action" value="cancel"><button class="danger">Cancel</button></form></div><form method="post" class="inline" id="act-build-start">{csrf}<input type="hidden" name="action" value="build"><button class="secondary">Build all guides now</button></form>{table}</div><div class="card full" id="act-logcard"><h2>{list}Log</h2><p class="hint mt0">Everything EPGArr does, newest at the bottom: guide builds (scheduled or started here), source tests, background lookups and warnings. The same lines are in the container log (docker logs epgarr) and in logs/epgarr.log in the data folder.</p><pre class="act-log act-log-all" id="act-log">…</pre></div>{sig}{d}<script src="assets/page-activity.js?v={v}"></script>"#,
+        r#"<div class="card act-main full" id="act"><div class="act-head"><div><span class="act-state" id="act-state">…</span><p class="muted act-msg" id="act-msg"></p></div><div class="act-controls"><form method="post" class="inline" id="f-start">{csrf}<input type="hidden" name="action" value="enrich_start"><button>Start</button></form><form method="post" class="inline" id="f-pause" hidden>{csrf}<input type="hidden" name="action" value="enrich_stop"><button class="ghost">Pause</button></form></div></div><div class="progress act-progress" role="progressbar" aria-label="TMDB titles looked up" aria-valuemin="0" aria-valuemax="100"><span id="act-bar"></span></div><div class="act-figures"><div><strong id="act-done">0</strong> of <span id="act-titles">0</span> titles <span class="muted">(<span id="act-pct">0</span>%)</span></div><div><strong id="act-rate">–</strong> <span class="muted">titles/s</span></div><div title="An estimate from the current speed"><strong id="act-eta">–</strong> <span class="muted">est. left</span></div><div class="muted" id="act-updated"></div></div><div id="act-sports" hidden><div class="progress act-progress" role="progressbar" aria-label="TheSportsDB matches looked up" aria-valuemin="0" aria-valuemax="100"><span id="sp-bar"></span></div><div class="act-figures"><div><strong id="sp-done">0</strong> of <span id="sp-total">0</span> matches <span class="muted">(<span id="sp-pct">0</span>%, TheSportsDB)</span></div><div><strong id="sp-found">0</strong> <span class="muted">found</span></div><div class="muted" id="sp-msg"></div></div></div>{resume}</div><section class="tiles act-counts full"><div class="tile"><div class="label">Cached</div><div class="value" id="c-cached">0</div><div class="note">titles in the TMDB cache</div></div><div class="tile"><div class="label">Matched</div><div class="value" id="c-matched">0</div><div class="note">found on TMDB</div></div><div class="tile"><div class="label">Not found</div><div class="value" id="c-notfound">0</div><div class="note">no TMDB match</div></div><div class="tile"><div class="label">TVmaze</div><div class="value" id="c-tvmaze">0</div><div class="note">series found there</div></div><div class="tile"><div class="label">TheSportsDB</div><div class="value" id="c-sports">0</div><div class="note">matches found there</div></div><div class="tile"><div class="label">Pending</div><div class="value" id="c-pending">0</div><div class="note">still to look up</div></div><div class="tile"><div class="label">Skipped</div><div class="value" id="c-skipped">0</div><div class="note">news, sports, filler</div></div></section><div class="card full"><h2>{grid}Recently looked up</h2><div class="act-recent" id="act-recent"><p class="muted">Nothing yet.</p></div></div><div class="card full" id="act-build"><h2>{tv}Guide build</h2><p id="act-build-text" class="muted">No guide build is running.</p><div id="act-build-cancel" hidden><form method="post" class="inline cancel-form" data-confirm="Stop the running task?">{csrf}<input type="hidden" name="action" value="cancel"><button class="danger">Cancel</button></form></div><form method="post" class="inline" id="act-build-start">{csrf}<input type="hidden" name="action" value="build"><button class="secondary">Build all guides now</button></form>{table}</div><div class="card full" id="act-logcard"><h2>{list}Log</h2><p class="hint mt0">Everything EPGArr does, newest at the bottom: guide builds (scheduled or started here), source tests, background lookups and warnings. The same lines are in the container log (docker logs epgarr) and in logs/epgarr.log in the data folder.</p><pre class="act-log act-log-all" id="act-log">…</pre></div>{sig}{d}<script src="assets/page-activity.js?v={v}"></script>"#,
         resume = if bg_on {
             String::new()
         } else {
@@ -146,7 +160,7 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
     }
     match f.get("action").as_str() {
         "enrich_start" => match jobs::start_enrich(&app) {
-            e if e.is_empty() => app.flash(&ctx, "ok", "Background TMDB lookups started."),
+            e if e.is_empty() => app.flash(&ctx, "ok", "Background lookups started."),
             e => app.flash(&ctx, "error", e),
         },
         "enrich_stop" => match jobs::stop_enrich(&app).await {

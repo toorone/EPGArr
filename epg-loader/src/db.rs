@@ -193,6 +193,15 @@ const MIGRATIONS: &[&str] = &[
     UPDATE guide_programmes SET icon = NULL WHERE icon NOT LIKE 'http://_%' AND icon NOT LIKE 'https://_%';
     UPDATE channel_overrides SET logo_url = '' WHERE logo_url NOT LIKE 'http://_%' AND logo_url NOT LIKE 'https://_%';
     "#,
+    // 5: matches the guides want a poster for, for the background lookups.
+    r#"
+    CREATE TABLE sports_wanted (
+        guide_id    INTEGER NOT NULL,
+        query       TEXT NOT NULL,
+        first_start INTEGER NOT NULL,
+        PRIMARY KEY (guide_id, query)
+    ) WITHOUT ROWID;
+    "#,
 ];
 
 pub fn open(data_dir: &Path) -> Result<Connection> {
@@ -582,6 +591,30 @@ pub fn wanted_for(
         }
     }
     Ok((wanted, first))
+}
+
+/// Save the matches this guide wants a poster for (replacing its previous list).
+pub fn set_sports_wanted(conn: &Connection, guide_id: i64, wanted: &HashMap<String, i64>) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM sports_wanted WHERE guide_id = ?1", params![guide_id])?;
+    {
+        let mut st = tx.prepare("INSERT INTO sports_wanted (guide_id, query, first_start) VALUES (?1, ?2, ?3)")?;
+        for (q, s) in wanted {
+            st.execute(params![guide_id, q, s])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// The matches the enabled guides want, soonest first.
+pub fn sports_wanted(conn: &Connection) -> Result<Vec<String>> {
+    let mut st = conn.prepare(
+        "SELECT w.query FROM sports_wanted w JOIN guides g ON g.id = w.guide_id AND g.enabled = 1
+         GROUP BY w.query ORDER BY MIN(w.first_start), w.query",
+    )?;
+    let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(v)
 }
 
 // ---------------------------------------------------------------- runs

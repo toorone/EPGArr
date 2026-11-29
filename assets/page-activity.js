@@ -37,6 +37,14 @@
         $('c-pending').textContent = nf.format(d.pending);
         $('c-tvmaze').textContent = nf.format(d.tvmaze || 0);
         $('c-sports').textContent = nf.format(d.sports || 0);
+        var sp = d.sports_total ? Math.round(d.sports_done * 1000 / d.sports_total) / 10 : 0;
+        $('act-sports').hidden = !d.sports_on || !d.sports_total;
+        $('sp-bar').style.width = sp + '%';
+        $('sp-done').textContent = nf.format(d.sports_done || 0);
+        $('sp-total').textContent = nf.format(d.sports_total || 0);
+        $('sp-pct').textContent = sp;
+        $('sp-found').textContent = nf.format(d.sports_found || 0);
+        $('sp-msg').textContent = d.sports_message || (d.sports_done < d.sports_total ? 'waiting for the background lookups' : 'all looked up');
         $('c-skipped').textContent = nf.format(d.skipped);
 
         var box = $('act-recent');

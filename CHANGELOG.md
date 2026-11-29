@@ -4,6 +4,28 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.11.2 — 2026-11-29: TheSportsDB in the background
+
+### Changed
+- TheSportsDB lookups run in the background job, at the same time as TMDB, and
+  save every result at once. Builds no longer wait for them (the 60 seconds are
+  gone) and use what is already found; when new posters were found the guides
+  are rebuilt, as with TMDB. They run without a TMDB key too.
+- The Activity page shows their progress under TMDB's.
+
+### Fixed
+- Connections to TheSportsDB hang at times. A request now waits 10 seconds
+  instead of 20 and is tried once more after 3; after 3 lookups in a row without
+  an answer it pauses for 5 minutes, and after 3 such pauses it stops and tries
+  again half an hour later. When the site's request limit is reached it waits a
+  minute.
+- The log says what went wrong ("timed out after 10 s") instead of "error sending
+  request".
+
+### When you update
+- With "Keep looking up titles ... in the background" off in Settings, press
+  Start on the Activity page to look up matches.
+
 ## 0.11.1 — 2026-11-29: new versions show sooner
 
 ### Added

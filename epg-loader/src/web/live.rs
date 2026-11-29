@@ -127,6 +127,7 @@ fn stamps(app: &super::App, conn: &Connection) -> Stamps {
         guide: hash((&guides, &built, &logos, &matches)),
         activity: hash((
             file_stamp(&app.data_dir.join(crate::enrich::STATUS_FILE)),
+            file_stamp(&app.data_dir.join(crate::sportsdb::STATUS_FILE)),
             file_stamp(&super::logfile::log_path(&app.data_dir)),
             &what,
             &runs,

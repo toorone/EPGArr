@@ -912,5 +912,5 @@ main.page-guide { padding-bottom: 1rem; }
 p.mt06 { margin: 0.6rem 0 0; }
 p.mb06 { margin: 0 0 0.6rem; }
 p.mb08 { margin: 0 0 0.8rem; }
-#act-bar { width: 0; }
+#act-bar, #sp-bar { width: 0; }
 #upd-result.new-text { color: var(--accent); }

@@ -57,7 +57,6 @@ pub struct Config {
     pub sportsdb: bool,
     pub sportsdb_key: String,
     pub sportsdb_url: String,
-    pub sportsdb_time_budget: u64,
     /// <data dir>/rules.toml.
     pub rules_file: PathBuf,
     pub tmdb_concurrency: usize,
@@ -98,7 +97,6 @@ impl Default for Config {
             sportsdb: true,
             sportsdb_key: "123".into(),
             sportsdb_url: "https://www.thesportsdb.com/api/v1/json".into(),
-            sportsdb_time_budget: 60,
             rules_file: PathBuf::from("rules.toml"),
             tmdb_concurrency: 16,
             tmdb_time_budget: 120,
@@ -153,10 +151,6 @@ impl Config {
             // The old free key "3" was switched off by TheSportsDB; "123" replaced it.
             sportsdb_key: get("sportsdb_key").filter(|k| *k != "3").unwrap_or(&d.sportsdb_key).to_string(),
             sportsdb_url: get("sportsdb_url").unwrap_or(&d.sportsdb_url).to_string(),
-            sportsdb_time_budget: match get("sportsdb_time_budget") {
-                Some(v) => v.parse().with_context(|| format!("sportsdb_time_budget must be whole seconds, not {v:?}"))?,
-                None => d.sportsdb_time_budget,
-            },
             tmdb_concurrency: match get("tmdb_concurrency") {
                 Some(v) => v.parse().with_context(|| format!("tmdb_concurrency must be a number, not {v:?}"))?,
                 None => d.tmdb_concurrency,
