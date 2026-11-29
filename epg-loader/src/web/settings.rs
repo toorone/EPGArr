@@ -777,6 +777,18 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: Reque
     match action.as_str() {
         "save_settings" => save_settings(&app, &ctx, &f),
         "save_keys" => save_keys(&app, &ctx, &f),
+        // Get started: no TMDB key wanted (it can still be added in Artwork & info).
+        "skip_setup" => {
+            let r = app.db().and_then(|c| {
+                c.execute("INSERT INTO settings (key, value) VALUES ('setup_done', '1') ON CONFLICT(key) DO UPDATE SET value = '1'", [])?;
+                Ok(())
+            });
+            match r {
+                Ok(()) => app.flash(&ctx, "ok", "Skipped. You can add a TMDB key any time in Settings › Artwork & info."),
+                Err(e) => app.flash(&ctx, "error", format!("Error: {e}")),
+            }
+            redirect(&ctx, "./")
+        }
         "add_user" | "set_password" | "toggle_user" | "delete_user" | "set_role" => users_action(&app, &ctx, &action, &f),
         "backup_create" => {
             match backup_create(&app, "manual") {

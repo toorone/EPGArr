@@ -49,20 +49,29 @@ fn pct(a: i64, b: i64) -> String {
     if b > 0 { format!("{}%", (a as f64 * 100.0 / b as f64).round() as i64) } else { "—".into() }
 }
 
-/// The Dashboard before the first guide exists: what to do, in order.
-fn get_started(app: &Shared, ctx: &super::Ctx) -> String {
+/// Setup on the Dashboard: what to do, in order. It stays until there is a guide
+/// and the key step is done (a TMDB key saved, or skipped).
+fn get_started(app: &Shared, ctx: &super::Ctx, guides: &[db::Guide]) -> String {
     let st = super::common::settings(app);
     let has = |k: &str| st.get(k).is_some_and(|v| !v.trim().is_empty());
     let key_step = if has("tmdb_api_key") {
         r#"<li class="done"><strong>Keys for artwork and info</strong><p class="muted">Your TMDB key is saved, so posters, ratings and descriptions will be added. Keys can be changed in <a href="settings#artwork">Settings › Artwork &amp; info</a>.</p></li>"#.to_string()
     } else {
         format!(
-            r#"<li><strong>Keys for artwork and info (optional)</strong><p class="muted">With a free TMDB key, posters, age ratings and descriptions are added. Without one the guide still works, with channel logos, IMDb ratings, TVmaze and TheSportsDB.</p><form method="post" action="settings" class="start-keys" autocomplete="off">{csrf}<input type="hidden" name="action" value="save_keys"><input type="hidden" name="back" value="index"><label for="sk-tmdb">TMDB API key or read access token</label><div class="url-box"><input type="password" id="sk-tmdb" name="tmdb_api_key" autocomplete="new-password" placeholder="Paste your TMDB key"><a class="button secondary" href="{TMDB_KEY_URL}" target="_blank" rel="noopener">Get a free key ↗</a></div><p class="hint">Sign in or sign up at themoviedb.org; the link opens the page with your key (API Key or API Read Access Token).</p><label for="sk-sports">TheSportsDB API key <span class="muted">(optional)</span></label><input type="text" id="sk-sports" name="sportsdb_key" class="short" placeholder="123 (free test key)"><p class="hint">Leave empty to use the free key.</p><div class="form-actions"><button>Save keys</button></div></form></li>"#,
+            r#"<li><strong>Keys for artwork and info (optional)</strong><p class="muted">With a free TMDB key, posters, age ratings and descriptions are added. Without one the guide still works, with channel logos, IMDb ratings, TVmaze and TheSportsDB.</p><form method="post" action="settings" class="start-keys" autocomplete="off">{csrf}<input type="hidden" name="action" value="save_keys"><input type="hidden" name="back" value="index"><label for="sk-tmdb">TMDB API key or read access token</label><div class="url-box"><input type="password" id="sk-tmdb" name="tmdb_api_key" autocomplete="new-password" placeholder="Paste your TMDB key"><a class="button secondary" href="{TMDB_KEY_URL}" target="_blank" rel="noopener">Get a free key ↗</a></div><p class="hint">Sign in or sign up at themoviedb.org; the link opens the page with your key (API Key or API Read Access Token).</p><label for="sk-sports">TheSportsDB API key <span class="muted">(optional)</span></label><input type="text" id="sk-sports" name="sportsdb_key" class="short" placeholder="123 (free test key)"><p class="hint">Leave empty to use the free key.</p><div class="form-actions"><button>Save keys</button></div></form><form method="post" action="settings" class="inline">{csrf}<input type="hidden" name="action" value="skip_setup"><button class="ghost">Skip, I don't need a key</button></form></li>"#,
             csrf = csrf_field(ctx),
         )
     };
+    let guide_step = if guides.is_empty() {
+        r#"<li><strong>Add your first guide</strong><p class="muted">Give it a name and the address of your XMLTV source (from your IPTV provider or an EPG site), or pick a public guide. Use <em>Test source</em> to check it before saving.</p><a class="button" href="guides?add=1">Add a guide</a></li>"#.to_string()
+    } else {
+        format!(
+            r#"<li class="done"><strong>Add your first guide</strong><p class="muted">{} added. Add more any time in <a href="guides">Settings › Guides</a>.</p></li>"#,
+            esc(&guides.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))
+        )
+    };
     format!(
-        r#"<div class="card start-card"><h2>{icon}Get started</h2><p class="muted">EPGArr turns your XMLTV source into a guide your media server can use. Three steps:</p><ol class="start-steps"><li><strong>Add your first guide</strong><p class="muted">Give it a name and the address of your XMLTV source (from your IPTV provider or an EPG site). Use <em>Test source</em> to check it before saving.</p><a class="button" href="guides?add=1">Add a guide</a></li>{key_step}<li><strong>Build it and add it to your media server</strong><p class="muted">Press <em>Build now</em>; the first build takes a few minutes. Then copy the guide's address from the Dashboard into Emby, Plex or Jellyfin as an XMLTV guide source. It is rebuilt every {h} hours after that.</p></li></ol></div>"#,
+        r#"<div class="card start-card"><h2>{icon}Get started</h2><p class="muted">EPGArr turns your XMLTV source into a guide your media server can use. Three steps:</p><ol class="start-steps">{guide_step}{key_step}<li><strong>Build it and add it to your media server</strong><p class="muted">Press <em>Build now</em>; the first build takes a few minutes. Then copy the guide's address from the Dashboard into Emby, Plex or Jellyfin as an XMLTV guide source. It is rebuilt every {h} hours after that.</p></li></ol></div>"#,
         icon = icon("check"),
         h = super::common::hours_text(default_hours(app)),
     )
@@ -88,8 +97,14 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
     };
     let guides = db::guides(&conn).unwrap_or_default();
     if guides.is_empty() {
-        return html_page(&ctx, page(&ctx, "dashboard", "Dashboard", "", &get_started(&app, &ctx)));
+        return html_page(&ctx, page(&ctx, "dashboard", "Dashboard", "", &get_started(&app, &ctx, &guides)));
     }
+    // A guide was added but the key step is still open: keep the steps above the Dashboard.
+    let setup = {
+        let st = super::common::settings(&app);
+        let set = |k: &str| st.get(k).is_some_and(|v| !v.trim().is_empty());
+        if set("tmdb_api_key") || set("setup_done") { String::new() } else { get_started(&app, &ctx, &guides) }
+    };
     let cov = coverage(&app, &conn);
     let building = jobs::build_running(&app);
     let job_label = app.jobs.running().map(|j| j.label).unwrap_or_default();
@@ -163,7 +178,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 
     let history = history_card(&conn, &guides, show_all);
     let body = format!(
-        r#"{tiles}<div class="card"><div class="hero-head"><h2>{list}Your guides</h2><a href="guides">Manage guides</a></div><p class="hint" style="margin:0 0 0.8rem">Add a guide's address as an XMLTV guide source in your media server (Emby, Plex, Jellyfin or any XMLTV client).</p><div class="guide-rows">{rows}</div></div>{history}<script>window.EPG_BUSY = {busy};</script><script src="assets/page-dashboard.js?v={v}"></script>"#,
+        r#"{setup}{tiles}<div class="card"><div class="hero-head"><h2>{list}Your guides</h2><a href="guides">Manage guides</a></div><p class="hint" style="margin:0 0 0.8rem">Add a guide's address as an XMLTV guide source in your media server (Emby, Plex, Jellyfin or any XMLTV client).</p><div class="guide-rows">{rows}</div></div>{history}<script>window.EPG_BUSY = {busy};</script><script src="assets/page-dashboard.js?v={v}"></script>"#,
         list = icon("list"),
         busy = building || app.jobs.running().is_some(),
         v = env!("CARGO_PKG_VERSION"),

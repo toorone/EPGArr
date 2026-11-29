@@ -348,6 +348,11 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
                              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                             params![i.name, slug, i.source_url, i.days, i.hours, i.lc, i.enabled, timeutil::now_unix(), order],
                         );
+                        // The first guide, added from Get started: back to its remaining steps.
+                        if r.is_ok() && guides.is_empty() {
+                            app.flash(&ctx, "ok", format!("Guide \"{}\" added. Finish the steps below.", i.name));
+                            return redirect(&ctx, "./");
+                        }
                         match r {
                             Ok(_) => app.flash(&ctx, "ok", format!("Guide \"{}\" added. Press Build now to create it; its address is {}/guides/{slug}.xml", i.name, super::base_url(&headers))),
                             Err(e) => app.flash(&ctx, "error", format!("Could not save the guide: {e}")),

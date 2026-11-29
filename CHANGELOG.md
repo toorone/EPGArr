@@ -4,6 +4,17 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.8.3 — 2026-11-29
+
+### Fixed
+- Setup: after adding the first guide you are taken back to **Get started**,
+  which now stays on the Dashboard (with the guide ticked off) until you save
+  a TMDB key or press **Skip, I don't need a key**. Before, it disappeared as
+  soon as the guide was added and you had to find the key setting yourself.
+- The Dashboard no longer refreshes while you are typing a key there.
+- Get started: the mark on a finished step is a tick (it was a garbled
+  character).
+
 ## 0.8.2 — 2026-11-28
 
 ### Fixed

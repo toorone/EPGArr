@@ -47,6 +47,13 @@
           }
         });
       });
-      if (window.EPG_BUSY) { setTimeout(function () { location.reload(); }, 15000); }
+      // Refresh while a build runs, but never while a key is being typed in Get started.
+      function refresh() {
+        var typing = Array.prototype.some.call(document.querySelectorAll('.start-keys input:not([type=hidden])'), function (i) {
+          return i.value !== '' || i === document.activeElement;
+        });
+        if (typing) { setTimeout(refresh, 5000); } else { location.reload(); }
+      }
+      if (window.EPG_BUSY) { setTimeout(refresh, 15000); }
     })();
     
