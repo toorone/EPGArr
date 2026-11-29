@@ -4,6 +4,14 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.11.1 — 2026-11-29: new versions show sooner
+
+### Fixed
+- The new-version light could come up to 6 hours late. EPGArr now looks every 30
+  minutes and when someone logs in.
+- It announces published releases only. Before, it read the version in the
+  source code and could announce one whose image was not out yet.
+
 ## 0.11.0 — 2026-11-29: security hardening
 
 ### Security

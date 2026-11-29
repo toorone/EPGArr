@@ -564,7 +564,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <dl><dt>Version</dt><dd>EPGArr {version} (Docker image)</dd><dt>Database schema</dt><dd>{schema}</dd></dl>
 <p class="hint">To update: docker compose pull, then docker compose up -d. Your data in /data stays.</p>
 <label class="check"><input type="checkbox" name="update_check" value="1"{c_update}> Check GitHub for new versions</label>
-<p class="hint">Every 6 hours. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>
+<p class="hint">Every 30 minutes and when someone logs in. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>
 <details class="adv-checks" id="adv-checks"{open}><summary>System checks · <span class="{bad_cls}" data-live="chk-n">{bad_text}</span></summary><ul class="adv-check-list" data-live="chk">{check_items}</ul></details>
 <h3 class="adv-h">Sources</h3>
 <label class="check"><input type="checkbox" name="allow_lan_sources" value="1"{c_lan}> Allow LAN sources</label>

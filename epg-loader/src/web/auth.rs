@@ -280,6 +280,9 @@ pub async fn login_post(State(app): State<Shared>, ConnectInfo(peer): ConnectInf
         Some(u) if !u.disabled && right => {
             let ctx = app.login(&ctx, &u);
             note_success(&app.data_dir, &u.username);
+            // Show a new version soon after logging in.
+            let a = app.clone();
+            tokio::spawn(async move { super::check_latest(&a, 60).await });
             return redirect(&ctx, &back);
         }
         _ => {

@@ -361,10 +361,11 @@ async fn logo_files(State(app): State<Shared>, UrlPath(rel): UrlPath<String>) ->
 /// Is the scheduler (the watch loop started by `serve`) running?
 pub static SCHEDULER_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The newest version on GitHub (main), checked every 6 hours when the update check is on.
+/// The newest release on GitHub, checked every 30 minutes and at logins when the update check is on.
 pub static LATEST_VERSION: Mutex<Option<String>> = Mutex::new(None);
 
-const LATEST_URL: &str = "https://raw.githubusercontent.com/toorone/EPGArr/main/epg-loader/Cargo.toml";
+/// Answers with a redirect to the newest release.
+const LATEST_URL: &str = "https://github.com/toorone/EPGArr/releases/latest";
 
 /// "0.3.10" -> [0, 3, 10]
 fn version_parts(v: &str) -> Vec<u64> {
@@ -377,15 +378,33 @@ pub fn newer_version() -> Option<String> {
     (version_parts(&latest) > version_parts(env!("CARGO_PKG_VERSION"))).then_some(latest)
 }
 
-/// Ask GitHub for the version of the program on main.
-async fn check_latest(app: &Shared) {
+/// When GitHub was last asked (unix time).
+static LAST_ASKED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// "https://github.com/toorone/EPGArr/releases/tag/v0.10.0" -> "0.10.0"
+fn release_version(location: &str) -> Option<String> {
+    let v = location.rsplit_once("/releases/tag/v")?.1;
+    let ok = v.split('.').count() == 3 && v.split('.').all(|p| !p.is_empty() && p.len() < 6 && p.bytes().all(|b| b.is_ascii_digit()));
+    ok.then(|| v.to_string())
+}
+
+/// Ask GitHub for the newest release (made after its image is published).
+/// At most once per `min_secs`.
+pub async fn check_latest(app: &Shared, min_secs: i64) {
+    use std::sync::atomic::Ordering;
     let on = common::settings(app).get("update_check").map_or(true, |v| v != "0");
     if !on {
         *LATEST_VERSION.lock().unwrap() = None;
         return;
     }
+    let now = timeutil::now_unix();
+    let last = LAST_ASKED.load(Ordering::Relaxed);
+    if now - last < min_secs || LAST_ASKED.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return;
+    }
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("EPGArr/", env!("CARGO_PKG_VERSION")))
         .build()
     {
@@ -393,13 +412,9 @@ async fn check_latest(app: &Shared) {
         Err(_) => return,
     };
     let Ok(r) = client.get(LATEST_URL).send().await else { return };
-    let Ok(r) = r.error_for_status() else { return };
-    let Ok(text) = r.text().await else { return };
-    let v = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("version").map(|r| r.trim_start_matches([' ', '=']).trim_matches('"').to_string()));
-    if let Some(v) = v.filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')) {
-        *LATEST_VERSION.lock().unwrap() = Some(v);
+    let v = r.headers().get(header::LOCATION).and_then(|l| l.to_str().ok()).and_then(release_version);
+    if v.is_some() {
+        *LATEST_VERSION.lock().unwrap() = v;
     }
 }
 
@@ -520,12 +535,12 @@ pub async fn serve(app: Shared, addr: &str) -> anyhow::Result<()> {
     let _ = std::fs::remove_file(app.data_dir.join(crate::CANCEL_FILE));
     // Announce changes to the open pages.
     live::start(app.clone());
-    // Look for a new version on GitHub now and every 6 hours.
+    // Look for a new version on GitHub now and every 30 minutes.
     let a = app.clone();
     tokio::spawn(async move {
         loop {
-            check_latest(&a).await;
-            tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+            check_latest(&a, 60).await;
+            tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
         }
     });
     // A backup every day (and one at start-up when the last is a day old).
@@ -546,6 +561,18 @@ pub async fn serve(app: Shared, addr: &str) -> anyhow::Result<()> {
 #[cfg(test)]
 mod version_tests {
     use super::*;
+
+    #[test]
+    fn newest_release() {
+        let r = |v: &str| release_version(&format!("https://github.com/toorone/EPGArr/releases/tag/{v}"));
+        assert_eq!(r("v0.10.0").as_deref(), Some("0.10.0"));
+        assert_eq!(release_version("https://github.com/toorone/EPGArr/releases"), None);
+        for bad in ["", "v", "v1.2", "v1.2.x", "v1..2", "v1.2.3<script>"] {
+            assert_eq!(r(bad), None, "{bad}");
+        }
+        assert!(version_parts("0.10.0") > version_parts("0.9.0"));
+    }
+
 
     #[test]
     fn compares_versions() {
