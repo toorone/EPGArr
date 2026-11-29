@@ -564,7 +564,8 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <dl><dt>Version</dt><dd>EPGArr {version} (Docker image)</dd><dt>Database schema</dt><dd>{schema}</dd></dl>
 <p class="hint">To update: docker compose pull, then docker compose up -d. Your data in /data stays.</p>
 <label class="check"><input type="checkbox" name="update_check" value="1"{c_update}> Check GitHub for new versions</label>
-<p class="hint">Every 30 minutes and when someone logs in. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>
+<div class="form-actions mt0"><button type="button" class="secondary" id="upd-now">Check now</button><span class="muted" id="upd-result" role="status"></span></div>
+<p class="hint">Every hour and when someone logs in. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>
 <details class="adv-checks" id="adv-checks"{open}><summary>System checks · <span class="{bad_cls}" data-live="chk-n">{bad_text}</span></summary><ul class="adv-check-list" data-live="chk">{check_items}</ul></details>
 <h3 class="adv-h">Sources</h3>
 <label class="check"><input type="checkbox" name="allow_lan_sources" value="1"{c_lan}> Allow LAN sources</label>
@@ -856,6 +857,9 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: Reque
     }
     let (f, files) = read_post(req, 60 << 20).await;
     if f.get("csrf") != ctx.csrf {
+        if f.get("action") == "check_update" {
+            return super::json(&ctx, axum::http::StatusCode::OK, json!({ "error": "The page expired. Reload it and try again." }));
+        }
         app.flash(&ctx, "error", "The form expired. Please try again.");
         return redirect(&ctx, "settings");
     }
@@ -863,6 +867,8 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: Reque
     match action.as_str() {
         "save_settings" => save_settings(&app, &ctx, &f),
         "save_keys" => save_keys(&app, &ctx, &f),
+        // "Check now": the page script needs a JSON answer.
+        "check_update" => super::json(&ctx, axum::http::StatusCode::OK, super::check_now(&app).await),
         // Get started: no TMDB key wanted (it can still be added in Artwork & info).
         "skip_setup" => {
             let r = app.db().and_then(|c| {

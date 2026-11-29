@@ -361,7 +361,7 @@ async fn logo_files(State(app): State<Shared>, UrlPath(rel): UrlPath<String>) ->
 /// Is the scheduler (the watch loop started by `serve`) running?
 pub static SCHEDULER_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The newest release on GitHub, checked every 30 minutes and at logins when the update check is on.
+/// The newest release on GitHub, checked every hour and at logins when the update check is on.
 pub static LATEST_VERSION: Mutex<Option<String>> = Mutex::new(None);
 
 /// Answers with a redirect to the newest release.
@@ -402,19 +402,45 @@ pub async fn check_latest(app: &Shared, min_secs: i64) {
     if now - last < min_secs || LAST_ASKED.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
         return;
     }
-    let client = match reqwest::Client::builder()
+    if let Ok(v) = newest_release().await {
+        *LATEST_VERSION.lock().unwrap() = Some(v);
+    }
+}
+
+/// The newest published release on GitHub, asked now.
+async fn newest_release() -> Result<String, String> {
+    let failed = || "Could not reach GitHub.".to_string();
+    let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("EPGArr/", env!("CARGO_PKG_VERSION")))
         .build()
-    {
-        Ok(c) => c,
-        Err(_) => return,
-    };
-    let Ok(r) = client.get(LATEST_URL).send().await else { return };
-    let v = r.headers().get(header::LOCATION).and_then(|l| l.to_str().ok()).and_then(release_version);
-    if v.is_some() {
-        *LATEST_VERSION.lock().unwrap() = v;
+        .map_err(|_| failed())?;
+    let r = client.get(LATEST_URL).send().await.map_err(|_| failed())?;
+    r.headers()
+        .get(header::LOCATION)
+        .and_then(|l| l.to_str().ok())
+        .and_then(release_version)
+        .ok_or_else(|| format!("GitHub did not name a release (HTTP {}). Try again later.", r.status().as_u16()))
+}
+
+/// The "Check now" button: ask GitHub and say what it answered.
+pub async fn check_now(app: &Shared) -> serde_json::Value {
+    let mine = env!("CARGO_PKG_VERSION");
+    match newest_release().await {
+        Ok(v) => {
+            let newer = version_parts(&v) > version_parts(mine);
+            // The light in the menu stays off when the automatic check is.
+            if common::settings(app).get("update_check").map_or(true, |x| x != "0") {
+                *LATEST_VERSION.lock().unwrap() = Some(v.clone());
+            }
+            serde_json::json!({ "newer": newer, "message": if newer {
+                format!("Version {v} is available (you have {mine}). Update with: docker compose pull, then docker compose up -d")
+            } else {
+                format!("You have the newest version ({mine}).")
+            } })
+        }
+        Err(e) => serde_json::json!({ "error": e }),
     }
 }
 
@@ -535,12 +561,12 @@ pub async fn serve(app: Shared, addr: &str) -> anyhow::Result<()> {
     let _ = std::fs::remove_file(app.data_dir.join(crate::CANCEL_FILE));
     // Announce changes to the open pages.
     live::start(app.clone());
-    // Look for a new version on GitHub now and every 30 minutes.
+    // Look for a new version on GitHub now and every hour.
     let a = app.clone();
     tokio::spawn(async move {
         loop {
             check_latest(&a, 60).await;
-            tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
         }
     });
     // A backup every day (and one at start-up when the last is a day old).

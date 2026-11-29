@@ -25,6 +25,19 @@
       document.getElementById('discard').addEventListener('click', function () { form.reset(); bar.hidden = true; });
       form.addEventListener('submit', function () { bar.hidden = true; });
 
+      // Check now: is there a new version on GitHub?
+      var upd = document.getElementById('upd-now'), updOut = document.getElementById('upd-result');
+      upd.addEventListener('click', function () {
+        upd.disabled = true;
+        updOut.className = 'muted';
+        updOut.textContent = 'Asking GitHub…';
+        fetch('settings', { method: 'POST', credentials: 'same-origin', headers: { 'X-EPG-Live': '1' }, body: new URLSearchParams({ csrf: form.elements.csrf.value, action: 'check_update' }) })
+          .then(function (r) { return r.json(); })
+          .then(function (d) { updOut.textContent = d.error || d.message; updOut.className = d.error ? 'bad-text' : d.newer ? 'new-text' : 'ok-text'; })
+          .catch(function () { updOut.textContent = 'Could not check. Reload the page and try again.'; updOut.className = 'bad-text'; })
+          .then(function () { upd.disabled = false; });
+      });
+
       // Users: "Change password" opens the small form for that user.
       document.addEventListener('click', function (e) {
         var b = e.target.closest('[data-pw]');

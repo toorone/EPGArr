@@ -6,9 +6,13 @@ update.
 
 ## 0.11.1 — 2026-11-29: new versions show sooner
 
+### Added
+- **Check now** in Settings › Advanced: asks GitHub for the newest published
+  release at once and shows the answer.
+
 ### Fixed
-- The new-version light could come up to 6 hours late. EPGArr now looks every 30
-  minutes and when someone logs in.
+- The new-version light could come up to 6 hours late. EPGArr now looks every
+  hour and when someone logs in.
 - It announces published releases only. Before, it read the version in the
   source code and could announce one whose image was not out yet.
 
