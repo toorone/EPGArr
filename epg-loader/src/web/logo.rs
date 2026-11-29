@@ -73,12 +73,16 @@ fn convert(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out.into_inner())
 }
 
+/// An http(s) address of an image.
+pub fn valid_url(url: &str) -> bool {
+    url.len() <= 2000
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+        && reqwest::Url::parse(url).is_ok_and(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| !h.is_empty()))
+}
+
 /// Download a logo: http(s) only, 10 s, at most 3 redirects, never more than 2 MB.
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    let ok = url.len() <= 2000
-        && (url.starts_with("http://") || url.starts_with("https://"))
-        && !url.chars().any(char::is_whitespace)
-        && url.split_once("://").is_some_and(|(_, r)| r.len() > 1 && !r.starts_with(['/', '.', '?', '#', '$']));
+    let ok = valid_url(url);
     if !ok {
         return Err("Enter a full http:// or https:// address.".into());
     }
@@ -197,7 +201,7 @@ fn merge(mut a: Value, b: Value) -> Value {
     a
 }
 
-fn valid_channel(c: &str) -> bool {
+pub fn valid_channel(c: &str) -> bool {
     !c.is_empty() && c.len() <= 200 && !c.chars().any(|ch| ch.is_control())
 }
 

@@ -4,6 +4,38 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.10.0 — 2026-11-29: input and security check
+
+### Changed
+- **Language**, **rating country** and **logo country** (Settings and the guide
+  dialog) are lists to pick from instead of boxes to type in, with a filter.
+  The server only accepts values from the same lists, whatever a browser
+  sends, and the program ignores anything else it finds saved.
+- Drop-downs have EPGArr's own style.
+- A source must be a real http(s) address, or an `.xml` / `.gz` file on the
+  server outside EPGArr's own and system folders (links are followed and
+  checked too).
+
+### Security
+- Logging in gives a new session id; one known before the login is worthless.
+- Failed logins are counted per visitor. Before, everyone without a reverse
+  proxy shared one count, so a stranger could lock everybody out, and a made-up
+  `X-Forwarded-For` got around it. Names cannot be found out by timing.
+- Restoring a backup keeps only what the pages would accept: a tampered file
+  can no longer place files elsewhere, set hidden settings or leave you without
+  an admin. Files that unpack to a huge size are refused.
+- Visitors who never log in are forgotten after 4 hours, so they cannot fill
+  the memory. Guide sources have a size limit (4 GB, 8 GB unpacked).
+- A Content-Security-Policy on every page; the cookie is https-only when you
+  reach EPGArr over https. Passwords are at most 72 characters (more was never
+  used).
+
+### When you update
+- Everyone stays logged in. A language or country typed earlier that is not in
+  the lists falls back to the default; check Settings › Artwork & info.
+- A guide that reads a file on the server needs a path ending in `.xml` or
+  `.gz`.
+
 ## 0.9.0 — 2026-11-29: live pages
 
 ### Added

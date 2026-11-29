@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
+use super::choices;
 use super::common::{settings, when_long};
 use super::guides::Posted;
 use super::html::{csrf_field, esc, icon, page};
@@ -16,6 +17,8 @@ use super::{auth, html_page, jobs, read_post, redirect, with_cookie, App, Ctx, S
 use crate::timeutil;
 
 pub const BACKUP_KEEP: usize = 30;
+/// Unpacked size.
+const MAX_BACKUP: u64 = 256 << 20;
 const BACKUP_TABLES: [&str; 4] = ["settings", "guides", "channel_overrides", "tmdb_manual"];
 
 fn key_hint(key: &str) -> String {
@@ -205,7 +208,11 @@ pub fn backup_daily(app: &App) {
 
 fn read_backup(bytes: &[u8]) -> Option<Value> {
     let mut s = String::new();
-    flate2::read::GzDecoder::new(bytes).read_to_string(&mut s).ok()?;
+    // A small file can unpack to gigabytes: stop at a size no backup has.
+    flate2::read::GzDecoder::new(bytes).take(MAX_BACKUP + 1).read_to_string(&mut s).ok()?;
+    if s.len() as u64 > MAX_BACKUP {
+        return None;
+    }
     serde_json::from_str(&s).ok()
 }
 
@@ -220,11 +227,80 @@ fn backup_summary(app: &App, name: &str) -> String {
     format!("{} settings · {} guides · {users} users · {logos} logos", n("settings"), n("guides"))
 }
 
+/// A backup file can come from anyone: keep only what the pages themselves would
+/// have accepted. Returns how many entries were left out.
+fn clean_backup(d: &mut Value) -> usize {
+    let mut dropped = 0;
+    let mut keep = |list: &mut Value, ok: &dyn Fn(&Value) -> bool| {
+        if let Some(a) = list.as_array_mut() {
+            let n = a.len();
+            a.retain(|x| ok(x));
+            dropped += n - a.len();
+        } else {
+            *list = json!([]);
+        }
+    };
+    let text = |v: &Value| -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        }
+    };
+    keep(&mut d["tables"]["settings"], &|r| setting_ok(&text(&r["key"]), &text(&r["value"])));
+    keep(&mut d["tables"]["guides"], &|r| {
+        super::guides::check_source(&text(&r["source_url"])).is_none()
+            && super::guides::check_name(&text(&r["name"])).is_none()
+            && !text(&r["slug"]).is_empty()
+            && r["id"].as_i64().is_some_and(|i| i > 0)
+            && (r["logo_country"].is_null() || choices::is_logo_country(&text(&r["logo_country"])))
+            && (r["days"].is_null() || r["days"].as_i64().is_some_and(|n| (0..=60).contains(&n)))
+            && (r["refresh_hours"].is_null() || r["refresh_hours"].as_f64().is_some_and(|h| (0.5..=168.0).contains(&h)))
+    });
+    keep(&mut d["tables"]["channel_overrides"], &|r| {
+        let u = text(&r["logo_url"]);
+        super::logo::valid_channel(&text(&r["channel_id"])) && (u.is_empty() || super::logo::valid_url(&u)) && text(&r["group_name"]).len() <= 100
+    });
+    keep(&mut d["tables"]["tmdb_manual"], &|r| {
+        let p = text(&r["poster_path"]);
+        ["movie", "tv"].contains(&text(&r["media_type"]).as_str())
+            && r["tmdb_id"].as_i64().is_some_and(|i| i > 0)
+            && (p.is_empty() || (p.starts_with('/') && p.len() < 200 && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))))
+    });
+    keep(&mut d["users"], &|u| {
+        let h = text(&u["hash"]);
+        auth::check_username(&text(&u["username"])).is_none()
+            && ["admin", "viewer"].contains(&text(&u["role"]).as_str())
+            && h.len() == 60
+            && h.starts_with("$2")
+    });
+    dropped
+}
+
+/// May this setting have this value?
+fn setting_ok(key: &str, value: &str) -> bool {
+    match key {
+        "tmdb_api_key" => value.is_empty() || valid_key(value),
+        "language" => choices::is_language(value),
+        "rating_country" => choices::is_rating_country(value),
+        "logo_country" => choices::is_logo_country(value),
+        "refresh_hours" => value.parse::<f64>().is_ok_and(|h| (0.5..=168.0).contains(&h)),
+        "logo_source" => ["iptv-org", "off"].contains(&value),
+        "tmdb_background" | "imdb_ratings" | "tvmaze" | "sportsdb" | "update_check" | "setup_done" => ["0", "1"].contains(&value),
+        "sportsdb_key" => value.len() <= 64 && value.bytes().all(|c| c.is_ascii_alphanumeric()),
+        "settings_saved_at" => value.len() <= 20 && value.bytes().all(|c| c.is_ascii_digit()),
+        // Nothing else is set on the pages (e.g. addresses the program fetches lists from).
+        _ => false,
+    }
+}
+
 /// Restore a backup (from the list or an uploaded file). Returns "" or an error.
 fn backup_restore(app: &App, gz: &[u8]) -> String {
     let Some(d) = read_backup(gz).filter(|d| d["format"].as_i64() == Some(1) && d["tables"].is_object()) else {
         return "That is not an EPGArr backup.".into();
     };
+    let mut d = d;
+    let dropped = clean_backup(&mut d);
     if let Err(e) = backup_create(app, "before-restore") {
         return format!("Not restored: the current state could not be backed up first ({e})");
     }
@@ -254,14 +330,21 @@ fn backup_restore(app: &App, gz: &[u8]) -> String {
                 tx.execute(&format!("INSERT INTO {t} ({}) VALUES ({marks})", names.join(", ")), rusqlite::params_from_iter(vals))?;
             }
         }
+        // File names always come from the guide's name, never from the backup.
+        tx.execute("UPDATE guides SET output_slug = NULL", [])?;
+        crate::db::sync_slugs(&tx)?;
         tx.commit()?;
         Ok(())
     })();
     if let Err(e) = r {
         return format!("Restoring failed, nothing was changed: {e}");
     }
+    if dropped > 0 {
+        println!("Restoring a backup: {dropped} entries were not valid and were left out");
+    }
+    // Only when someone can still log in as an admin with them.
     if let Ok(users) = serde_json::from_value::<Vec<auth::User>>(d["users"].clone()) {
-        if !users.is_empty() {
+        if users.iter().any(|u| u.role == "admin" && !u.disabled) {
             let _ = auth::save_users(&app.data_dir, &users);
         }
     }
@@ -428,8 +511,8 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <label for="tmdb_api_key">TMDB API key or read access token</label>
 <input type="password" id="tmdb_api_key" name="tmdb_api_key" value="" autocomplete="new-password" placeholder="{key_ph}">
 {key_part}
-<div class="row"><div><label for="language">Language</label><input type="text" id="language" name="language" value="{language}" pattern="[a-z]{{2}}(-[A-Z]{{2}})?" required><p class="hint">For titles and descriptions, e.g. en-US.</p></div>
-<div><label for="rating_country">Rating country</label><input type="text" id="rating_country" name="rating_country" value="{rating_country}" maxlength="2" required><p class="hint">Whose age ratings to use, e.g. US.</p></div></div>
+<div class="row"><div><label for="language">Language</label><select id="language" name="language">{language}</select><p class="hint">For titles and descriptions.</p></div>
+<div><label for="rating_country">Rating country</label><select id="rating_country" name="rating_country">{rating_country}</select><p class="hint">Whose age ratings to use.</p></div></div>
 <label class="check"><input type="checkbox" name="tmdb_background" value="1"{c_bg}> Keep looking up titles in the background until all are done</label>
 <p class="hint">Watch progress, Start or Pause on the <a href="activity">Activity</a> page.</p>
 <label class="check"><input type="checkbox" name="imdb_ratings" value="1"{c_imdb}> Add IMDb star ratings (e.g. 7.8/10) to matched programmes</label>
@@ -445,8 +528,8 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <p class="hint" style="margin-top:0">Logos already in your source are always kept.</p>
 <label class="check"><input type="checkbox" name="logo_source" value="1"{c_logo}> Fill in missing logos from tv-logos, then iptv-org</label>
 <label for="logo_country">Default logo country</label>
-<input type="text" id="logo_country" name="logo_country" value="{logo_country}" maxlength="2" pattern="[A-Za-z]{{2}}" required class="short">
-<p class="hint">Used when a channel id has no country, e.g. us or uk.</p>
+<select id="logo_country" name="logo_country">{logo_country}</select>
+<p class="hint">Used when a channel id has no country.</p>
 </section>
 <section class="card set-panel" id="schedule"><h2>Schedule</h2>
 <label for="refresh_hours">Rebuild every (hours)</label>
@@ -490,8 +573,8 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         // Other settings were saved elsewhere: show those.
         sig = super::common::live_sig(s.iter().filter(|(k, _)| k.as_str() != "settings_saved_at").collect::<std::collections::BTreeMap<_, _>>()),
         key_ph = esc(&key_ph),
-        language = esc(&v("language", "en-US")),
-        rating_country = esc(&v("rating_country", "US")),
+        language = choices::language_options(&v("language", "en-US")),
+        rating_country = choices::rating_country_options(&v("rating_country", "US")),
         c_bg = checked(on("tmdb_background", "1", "0")),
         c_imdb = checked(on("imdb_ratings", "1", "0")),
         c_tvmaze = checked(on("tvmaze", "1", "0")),
@@ -499,7 +582,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         sportsdb_key = esc(&v("sportsdb_key", "")),
         c_logo = checked(on("logo_source", "iptv-org", "off")),
         c_update = checked(on("update_check", "1", "0")),
-        logo_country = esc(&v("logo_country", "us")),
+        logo_country = choices::logo_country_options(&v("logo_country", "us"), None),
         refresh_hours = esc(&v("refresh_hours", "12")),
         keep = BACKUP_KEEP,
         version = env!("CARGO_PKG_VERSION"),
@@ -559,15 +642,6 @@ fn valid_key(k: &str) -> bool {
     (16..=2048).contains(&k.len()) && k.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
-fn valid_language(l: &str) -> bool {
-    let b = l.as_bytes();
-    match b.len() {
-        2 => b.iter().all(u8::is_ascii_lowercase),
-        5 => b[..2].iter().all(u8::is_ascii_lowercase) && b[2] == b'-' && b[3..].iter().all(u8::is_ascii_uppercase),
-        _ => false,
-    }
-}
-
 fn save_settings(app: &Shared, ctx: &Ctx, f: &Posted) -> Response {
     let mut errors: Vec<&str> = Vec::new();
     let mut kv: Vec<(&str, String)> = Vec::new();
@@ -581,13 +655,13 @@ fn save_settings(app: &Shared, ctx: &Ctx, f: &Posted) -> Response {
         kv.push(("tmdb_api_key", String::new()));
     }
     let lang = f.get("language").trim().to_string();
-    if !valid_language(&lang) {
-        errors.push("Language must look like en-US.");
+    if !choices::is_language(&lang) {
+        errors.push("Pick a language from the list.");
     }
     kv.push(("language", lang));
     let country = f.get("rating_country").trim().to_ascii_uppercase();
-    if !(country.len() == 2 && country.bytes().all(|c| c.is_ascii_uppercase())) {
-        errors.push("Rating country must be a two-letter code such as US.");
+    if !choices::is_rating_country(&country) {
+        errors.push("Pick a rating country from the list.");
     }
     kv.push(("rating_country", country));
     let hours = f.get("refresh_hours").trim().parse::<f64>().ok();
@@ -605,8 +679,8 @@ fn save_settings(app: &Shared, ctx: &Ctx, f: &Posted) -> Response {
     }
     kv.push(("sportsdb_key", sk));
     let lc = f.get("logo_country").trim().to_ascii_lowercase();
-    if !(lc.len() == 2 && lc.bytes().all(|c| c.is_ascii_lowercase())) {
-        errors.push("Logo country must be a two-letter code such as us or uk.");
+    if !choices::is_logo_country(&lc) {
+        errors.push("Pick a logo country from the list.");
     }
     kv.push(("logo_country", lc));
 
@@ -754,7 +828,9 @@ fn users_action(app: &Shared, ctx: &Ctx, action: &str, f: &Posted) -> Response {
         // Changing your own password keeps you logged in; other sessions of that user end.
         if action == "set_password" && name.eq_ignore_ascii_case(&me) {
             if let Some(u) = auth::find_user(&app.data_dir, &me) {
-                app.login(ctx, &u);
+                let ctx = app.login(ctx, &u);
+                app.flash(&ctx, "ok", msg);
+                return redirect(&ctx, "settings#users");
             }
         }
         app.flash(ctx, "ok", msg);
@@ -832,6 +908,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_tampered_backup_is_cleaned() {
+        let hash = format!("$2b$10${}", "a".repeat(53));
+        let mut d = json!({"format": 1, "tables": {
+            "settings": [{"key": "language", "value": "fr-FR"}, {"key": "language", "value": "<b>"}, {"key": "tv_logos_raw_url", "value": "http://evil"},
+                         {"key": "refresh_hours", "value": "0.0001"}],
+            "guides": [{"id": 1, "name": "Ok", "slug": "../../etc/x", "source_url": "https://x/a.xml", "days": null},
+                       {"id": 2, "name": "Bad", "slug": "b", "source_url": "/data/users.json"},
+                       {"id": 3, "name": "Bad", "slug": "b", "source_url": "javascript:alert(1)"}],
+            "channel_overrides": [{"channel_id": "A.us", "logo_url": "https://x/l.png", "group_name": ""}, {"channel_id": "B.us", "logo_url": "javascript:x", "group_name": ""}],
+            "tmdb_manual": [{"media_type": "movie", "tmdb_id": 5, "poster_path": "/a.jpg"}, {"media_type": "x", "tmdb_id": 5}]},
+            "users": [{"username": "rob", "role": "admin", "hash": hash}, {"username": "x", "role": "root", "hash": "plain"}]});
+        assert_eq!(clean_backup(&mut d), 8);
+        assert_eq!(d["tables"]["settings"].as_array().unwrap().len(), 1);
+        assert_eq!(d["tables"]["guides"][0]["name"], "Ok");
+        assert_eq!(d["users"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_backup_that_unpacks_too_big_is_refused() {
+        let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let block = vec![b' '; 1 << 20];
+        for _ in 0..300 {
+            z.write_all(&block).unwrap();
+        }
+        let gz = z.finish().unwrap();
+        assert!(gz.len() < 4 << 20 && read_backup(&gz).is_none());
+    }
+
+    #[test]
     fn backup_names() {
         assert_eq!(backup_reason("epgarr-20261127-151000.json.gz").as_deref(), Some("manual"));
         assert_eq!(backup_reason("epgarr-20261127-151000-before-restore.json.gz").as_deref(), Some("before-restore"));
@@ -840,7 +945,6 @@ mod tests {
         assert_eq!(backup_reason("epgarr-20261127-151000-x/y.json.gz"), None);
         assert!(is_logo_name("0123456789abcdef0123.png"));
         assert!(!is_logo_name("0123456789abcdef0123.svg"));
-        assert!(valid_language("en-US") && valid_language("fr") && !valid_language("EN"));
         assert_eq!(key_hint("abcdefgh1234"), "••••1234");
     }
 }

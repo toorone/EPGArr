@@ -115,8 +115,10 @@ impl Config {
         let mut cfg = Config {
             tmdb_api_key: get("tmdb_api_key").unwrap_or("").to_string(),
             output_dir: get("output_dir").map(PathBuf::from).unwrap_or_else(|| data_dir.to_path_buf()),
-            language: get("language").unwrap_or(&d.language).to_string(),
-            rating_country: get("rating_country").unwrap_or(&d.rating_country).to_ascii_uppercase(),
+            language: get("language").filter(|l| crate::web::choices::is_language(l)).unwrap_or(&d.language).to_string(),
+            rating_country: Some(get("rating_country").unwrap_or("").to_ascii_uppercase())
+                .filter(|c| crate::web::choices::is_rating_country(c))
+                .unwrap_or_else(|| d.rating_country.clone()),
             logo_source: LogoSource::parse(get("logo_source").unwrap_or(""))?,
             iptv_logos_url: get("iptv_logos_url").unwrap_or(&d.iptv_logos_url).to_string(),
             iptv_channels_url: get("iptv_channels_url").unwrap_or(&d.iptv_channels_url).to_string(),

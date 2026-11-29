@@ -888,3 +888,21 @@ main.page-guide { padding-bottom: 1rem; }
 @keyframes live-changed { 0% { color: #3fbf7f; text-shadow: 0 0 12px rgba(63, 191, 127, 0.6); } 100% { text-shadow: none; } }
 .live-changed { animation: live-changed 1.5s ease-out; }
 @media (prefers-reduced-motion: reduce) { .live-changed { animation: none; } }
+
+/* Drop-downs (pick.js) */
+.pick { position: relative; }
+.pick > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.pick-btn { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; width: 100%; margin: 0; padding: 0.55rem 0.7rem; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 9px; background: #0f1115; box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4); color: var(--text); font: inherit; font-weight: 400; text-align: left; cursor: pointer; }
+.pick-btn:hover, .pick-btn[aria-expanded="true"] { border-color: var(--accent); filter: none; }
+.pick-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-btn svg { width: 15px; height: 15px; flex: none; color: var(--muted); transition: transform 0.15s; }
+.pick-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.pick-menu { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 30; min-width: 200px; padding: 0.35rem; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); box-shadow: var(--shadow-3); }
+.pick-menu.up { top: auto; bottom: calc(100% + 6px); }
+.pick-filter { margin-bottom: 0.35rem; }
+.pick-list { position: relative; display: grid; max-height: 230px; overflow-y: auto; }
+.pick-item { width: 100%; margin: 0; padding: 0.45rem 0.65rem; border: 0; border-radius: 7px; background: transparent; box-shadow: none; color: var(--text); font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+.pick-item:hover, .pick-item:focus-visible { background: rgba(255, 255, 255, 0.07); box-shadow: none; filter: none; }
+.pick-item.on { background: var(--accent-soft); }
+.pick-item.on::after { content: "\2713"; float: right; color: var(--accent); }
+.pick-list .hint { margin: 0.4rem 0.65rem; }

@@ -45,9 +45,9 @@
   function inUse() {
     var f = document.activeElement;
     if (f && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName) && !f.readOnly && !f.closest('dialog:not([open])')) return true;
-    if (document.querySelector('dialog[open], details.ga-more[open], .dragging')) return true;
+    if (document.querySelector('dialog[open], details.ga-more[open], .dragging, .pick-btn[aria-expanded="true"]')) return true;
     return Array.prototype.some.call(document.querySelectorAll('main input, main select, main textarea'), function (i) {
-      if (i.type === 'hidden' || i.readOnly || i.id === 'g-search' || i.closest('dialog:not([open])')) return false;
+      if (i.type === 'hidden' || i.readOnly || i.id === 'g-search' || i.className === 'pick-filter' || i.closest('dialog:not([open])')) return false;
       if (i.type === 'checkbox' || i.type === 'radio') return i.checked !== i.defaultChecked;
       if (i.type === 'file') return i.files.length > 0;
       if (i.tagName === 'SELECT') return Array.prototype.some.call(i.options, function (o) { return o.selected !== o.defaultSelected; }) && !!i.querySelector('option[selected]');

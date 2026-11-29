@@ -127,7 +127,7 @@ pub fn page(ctx: &Ctx, active: &str, title: &str, tools: &str, body: &str) -> St
         },
         wide = if active == "guide" { " wide" } else { "" },
         fl = flashes(&ctx.flashes),
-        busy = if ctx.user.is_some() { format!(r#"<script src="assets/live.js?v={}"></script>"#, env!("CARGO_PKG_VERSION")) } else { String::new() },
+        busy = if ctx.user.is_some() { format!(r#"<script src="assets/pick.js?v={v}"></script><script src="assets/live.js?v={v}"></script>"#, v = env!("CARGO_PKG_VERSION")) } else { String::new() },
     )
 }
 

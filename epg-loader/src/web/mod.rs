@@ -7,6 +7,7 @@
 
 pub mod activity;
 pub mod auth;
+pub mod choices;
 pub mod common;
 pub mod dash;
 pub mod guides;
@@ -36,6 +37,9 @@ use crate::timeutil;
 const SESSION_COOKIE: &str = "epgarr_session";
 /// Sessions end after this long without a request.
 const SESSION_IDLE_SECS: i64 = 14 * 86_400;
+/// The same for someone who has not logged in.
+const ANON_IDLE_SECS: i64 = 4 * 3600;
+const MAX_SESSIONS: usize = 5_000;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Session {
@@ -84,6 +88,8 @@ pub struct Ctx {
     pub admin: bool,
     pub sid: String,
     pub new_session: bool,
+    /// Reached over https (through a proxy): the cookie is only sent over https then.
+    pub secure: bool,
     pub user: Option<String>,
     pub csrf: String,
     /// Flash messages to show on this page (taken from the session).
@@ -100,7 +106,11 @@ impl App {
         let now = timeutil::now_unix();
         let cookie = cookie_value(headers, SESSION_COOKIE);
         let mut sessions = self.sessions.lock().unwrap();
-        sessions.retain(|_, s| now - s.seen < SESSION_IDLE_SECS);
+        // Visitors who never log in are forgotten soon, so they cannot fill the memory.
+        sessions.retain(|_, s| now - s.seen < if s.user.is_some() { SESSION_IDLE_SECS } else { ANON_IDLE_SECS });
+        if sessions.len() > MAX_SESSIONS {
+            sessions.retain(|_, s| s.user.is_some());
+        }
         let (sid, new_session) = match cookie {
             Some(c) if sessions.contains_key(&c) => (c, false),
             _ => {
@@ -122,7 +132,8 @@ impl App {
         if user.is_none() {
             s.user = None;
         }
-        Ctx { admin, sid, new_session, user, csrf: s.csrf.clone(), flashes: if quiet { Vec::new() } else { std::mem::take(&mut s.flashes) } }
+        let secure = headers.get("x-forwarded-proto").and_then(|h| h.to_str().ok()).is_some_and(|p| p.eq_ignore_ascii_case("https"));
+        Ctx { admin, secure, sid, new_session, user, csrf: s.csrf.clone(), flashes: if quiet { Vec::new() } else { std::mem::take(&mut s.flashes) } }
     }
 
     /// Who is this, without touching the session? Some(is admin) when logged in.
@@ -142,17 +153,35 @@ impl App {
         }
     }
 
-    pub fn login(&self, ctx: &Ctx, user: &auth::User) {
-        let mut sessions = self.sessions.lock().unwrap();
-        // A new session id on login.
-        if let Some(mut s) = sessions.remove(&ctx.sid) {
-            s.user = Some(user.username.clone());
-            s.fp = auth::fingerprint(&user.hash);
-            s.csrf = random_token();
-            sessions.insert(ctx.sid.clone(), s);
+    /// Log the visitor in under a new session id (one an attacker may have planted
+    /// before the login is worth nothing). Answer with the returned context.
+    pub fn login(&self, ctx: &Ctx, user: &auth::User) -> Ctx {
+        let (sid, csrf) = (random_token(), random_token());
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            let flashes = sessions.remove(&ctx.sid).map(|s| s.flashes).unwrap_or_default();
+            sessions.insert(
+                sid.clone(),
+                Session {
+                    user: Some(user.username.clone()),
+                    fp: auth::fingerprint(&user.hash),
+                    csrf: csrf.clone(),
+                    flashes,
+                    old: HashMap::new(),
+                    seen: timeutil::now_unix(),
+                },
+            );
         }
-        drop(sessions);
         self.save_sessions();
+        Ctx {
+            admin: user.role == "admin",
+            sid,
+            new_session: true,
+            secure: ctx.secure,
+            user: Some(user.username.clone()),
+            csrf,
+            flashes: Vec::new(),
+        }
     }
 
     pub fn set_old(&self, ctx: &Ctx, old: HashMap<String, String>) {
@@ -218,13 +247,21 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 /// Add the session cookie when the session is new.
 pub fn with_cookie(ctx: &Ctx, mut r: Response) -> Response {
     if ctx.new_session {
-        let c = format!("{SESSION_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax", ctx.sid);
+        let c = format!("{SESSION_COOKIE}={}; Path=/; HttpOnly; SameSite=Lax{}", ctx.sid, if ctx.secure { "; Secure" } else { "" });
         if let Ok(v) = HeaderValue::from_str(&c) {
             r.headers_mut().append(header::SET_COOKIE, v);
         }
     }
     r.headers_mut().insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
     r.headers_mut().insert("X-Frame-Options", HeaderValue::from_static("SAMEORIGIN"));
+    // Scripts, styles and forms only from EPGArr itself; pictures from anywhere (logos, posters).
+    r.headers_mut().insert(
+        "Content-Security-Policy",
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; \
+             connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
+        ),
+    );
     r.headers_mut().insert("Referrer-Policy", HeaderValue::from_static("same-origin"));
     r
 }
@@ -494,7 +531,7 @@ pub async fn serve(app: Shared, addr: &str) -> anyhow::Result<()> {
     });
     println!("EPGArr pages on http://{addr}");
     let a = app.clone();
-    axum::serve(listener, router(app)).with_graceful_shutdown(shutdown(a)).await?;
+    axum::serve(listener, router(app).into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(shutdown(a)).await?;
     Ok(())
 }
 

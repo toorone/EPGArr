@@ -1,18 +1,23 @@
 //! Users and logging in. Users live in <data dir>/users.json (bcrypt hashes).
 
-use axum::extract::{Form, State};
+use axum::extract::{ConnectInfo, Form, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 
 use super::html::{csrf_field, esc, head, icon, APP_NAME};
 use super::{html_page, redirect, Ctx, Shared};
 use crate::timeutil;
 
-/// At most this many failed logins per 15 minutes, per address and per username.
-const MAX_FAILS: usize = 5;
+/// At most this many failed logins per 15 minutes from one address, and for one
+/// username from everywhere (higher, so a stranger cannot easily lock someone out).
+const MAX_FAILS_IP: usize = 8;
+const MAX_FAILS_USER: usize = 40;
+/// Addresses and names remembered at most.
+const MAX_REMEMBERED: usize = 5_000;
 const FAIL_WINDOW: i64 = 900;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +32,12 @@ pub struct User {
     pub created: i64,
     #[serde(default)]
     pub last_login: i64,
+}
+
+/// A hash nobody knows the password of.
+fn nobody() -> String {
+    static H: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    H.get_or_init(|| hash_password(&super::random_token()[..40]).unwrap_or_default()).clone()
 }
 
 fn admin_role() -> String {
@@ -73,6 +84,10 @@ pub fn check_password(pw: &str, repeat: &str) -> Option<&'static str> {
     if pw.len() < 8 {
         return Some("Use at least 8 characters for the password.");
     }
+    if pw.len() > 72 {
+        // bcrypt ignores everything after 72 bytes.
+        return Some("Use at most 72 characters for the password.");
+    }
     if pw != repeat {
         return Some("The two passwords do not match.");
     }
@@ -107,18 +122,21 @@ fn attempts(data_dir: &Path) -> HashMap<String, Vec<i64>> {
 }
 
 fn keys(ip: &str, user: &str) -> [String; 2] {
-    [format!("ip:{ip}"), format!("user:{}", user.to_lowercase())]
+    [format!("ip:{ip}"), format!("user:{}", user.to_lowercase().chars().take(32).collect::<String>())]
 }
 
 fn blocked(data_dir: &Path, ip: &str, user: &str) -> bool {
     let a = attempts(data_dir);
-    keys(ip, user).iter().any(|k| a.get(k).map_or(0, Vec::len) >= MAX_FAILS)
+    let [i, u] = keys(ip, user);
+    a.get(&i).map_or(0, Vec::len) >= MAX_FAILS_IP || a.get(&u).map_or(0, Vec::len) >= MAX_FAILS_USER
 }
 
 fn note_failure(data_dir: &Path, ip: &str, user: &str) {
     let mut a = attempts(data_dir);
     for k in keys(ip, user) {
-        a.entry(k).or_default().push(timeutil::now_unix());
+        if a.len() < MAX_REMEMBERED || a.contains_key(&k) {
+            a.entry(k).or_default().push(timeutil::now_unix());
+        }
     }
     let _ = std::fs::write(attempts_path(data_dir), serde_json::to_vec(&a).unwrap_or_default());
 }
@@ -134,14 +152,23 @@ fn note_success(data_dir: &Path, user: &str) {
     let _ = save_users(data_dir, &list);
 }
 
-/// The client's address (X-Forwarded-For first, for a reverse proxy).
-fn client_ip(headers: &HeaderMap) -> String {
-    headers
+/// The client's address. A reverse proxy (an address in the local network) adds the
+/// visitor's as the last X-Forwarded-For entry; earlier entries can be made up.
+fn client_ip(headers: &HeaderMap, peer: IpAddr) -> String {
+    let local = match peer {
+        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+        IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => v4.is_private() || v4.is_loopback(),
+            None => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
+        },
+    };
+    let told = headers
         .get("x-forwarded-for")
+        .filter(|_| local)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "direct".into())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|s| s.trim().parse::<IpAddr>().ok());
+    told.unwrap_or(peer).to_string()
 }
 
 // ---------------------------------------------------------------- pages
@@ -207,7 +234,7 @@ pub struct LoginForm {
     confirm_password: String,
 }
 
-pub async fn login_post(State(app): State<Shared>, headers: HeaderMap, Form(f): Form<LoginForm>) -> Response {
+pub async fn login_post(State(app): State<Shared>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Form(f): Form<LoginForm>) -> Response {
     let ctx = app.ctx(&headers);
     let next = safe_next(&f.next);
     let back = if next.is_empty() { "./".to_string() } else { next.clone() };
@@ -236,19 +263,24 @@ pub async fn login_post(State(app): State<Shared>, headers: HeaderMap, Form(f): 
             app.flash(&ctx, "error", format!("Could not save the account (is /data writable?): {e:#}"));
             return redirect(&ctx, &back);
         }
-        app.login(&ctx, &u);
+        let ctx = app.login(&ctx, &u);
         app.flash(&ctx, "ok", format!("Welcome, {}. Your account is ready.", u.username));
         return redirect(&ctx, &back);
     }
-    let ip = client_ip(&headers);
+    let ip = client_ip(&headers, peer.ip());
     if blocked(&app.data_dir, &ip, name) {
         app.flash(&ctx, "error", "Too many failed attempts. Wait 15 minutes and try again.");
         return redirect(&ctx, &back);
     }
-    match find_user(&app.data_dir, name) {
-        Some(u) if !u.disabled && verify(&f.password, &u.hash) => {
-            app.login(&ctx, &u);
+    // An unknown name takes as long as a wrong password, so names cannot be found out that way.
+    let user = find_user(&app.data_dir, name);
+    let (pw, hash) = (f.password.clone(), user.as_ref().map_or_else(nobody, |u| u.hash.clone()));
+    let right = tokio::task::spawn_blocking(move || verify(&pw, &hash)).await.unwrap_or(false);
+    match user {
+        Some(u) if !u.disabled && right => {
+            let ctx = app.login(&ctx, &u);
             note_success(&app.data_dir, &u.username);
+            return redirect(&ctx, &back);
         }
         _ => {
             note_failure(&app.data_dir, &ip, name);
@@ -285,6 +317,32 @@ mod tests {
         assert_eq!(safe_next("../x"), "");
         assert_eq!(safe_next("/etc/passwd"), "");
         assert_eq!(safe_next("../guides"), "");
+    }
+
+    #[test]
+    fn the_visitors_address() {
+        let h = |v: &str| {
+            let mut m = HeaderMap::new();
+            m.insert("x-forwarded-for", v.parse().unwrap());
+            m
+        };
+        let (proxy, stranger): (IpAddr, IpAddr) = ("172.17.0.1".parse().unwrap(), "203.0.113.9".parse().unwrap());
+        assert_eq!(client_ip(&HeaderMap::new(), stranger), "203.0.113.9");
+        assert_eq!(client_ip(&h("1.2.3.4, 198.51.100.7"), proxy), "198.51.100.7", "the proxy's own entry");
+        assert_eq!(client_ip(&h("1.2.3.4"), stranger), "203.0.113.9", "a stranger cannot make up an address");
+        assert_eq!(client_ip(&h("nonsense"), proxy), "172.17.0.1");
+    }
+
+    #[test]
+    fn one_visitor_cannot_lock_out_the_others() {
+        let dir = std::env::temp_dir().join(format!("epgarr-auth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for _ in 0..MAX_FAILS_IP {
+            note_failure(&dir, "203.0.113.9", "rob");
+        }
+        assert!(blocked(&dir, "203.0.113.9", "rob") && blocked(&dir, "203.0.113.9", "other"));
+        assert!(!blocked(&dir, "192.168.1.5", "rob"), "rob at home still gets in");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

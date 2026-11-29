@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use super::choices::country;
 use super::{json, Shared};
 
 const KEEP_SECS: i64 = 12 * 3600;
@@ -33,32 +34,6 @@ pub const PROVIDERS: [Provider; 3] = [
 pub type Preset = (String, String);
 
 static CACHE: Mutex<Vec<(&'static str, i64, Vec<Preset>)>> = Mutex::new(Vec::new());
-
-fn country(code: &str) -> Option<&'static str> {
-    const C: &[(&str, &str)] = &[
-        ("ad", "Andorra"), ("ae", "United Arab Emirates"), ("af", "Afghanistan"), ("al", "Albania"), ("am", "Armenia"),
-        ("ao", "Angola"), ("ar", "Argentina"), ("at", "Austria"), ("au", "Australia"), ("az", "Azerbaijan"),
-        ("ba", "Bosnia and Herzegovina"), ("bb", "Barbados"), ("bd", "Bangladesh"), ("be", "Belgium"), ("bg", "Bulgaria"),
-        ("bh", "Bahrain"), ("bo", "Bolivia"), ("br", "Brazil"), ("bs", "Bahamas"), ("by", "Belarus"), ("bz", "Belize"),
-        ("ca", "Canada"), ("ch", "Switzerland"), ("cl", "Chile"), ("cn", "China"), ("co", "Colombia"), ("cr", "Costa Rica"),
-        ("cu", "Cuba"), ("cy", "Cyprus"), ("cz", "Czechia"), ("de", "Germany"), ("dk", "Denmark"), ("do", "Dominican Republic"),
-        ("dz", "Algeria"), ("ec", "Ecuador"), ("ee", "Estonia"), ("eg", "Egypt"), ("es", "Spain"), ("fi", "Finland"),
-        ("fr", "France"), ("gb", "United Kingdom"), ("ge", "Georgia"), ("gh", "Ghana"), ("gr", "Greece"), ("gt", "Guatemala"),
-        ("hk", "Hong Kong"), ("hn", "Honduras"), ("hr", "Croatia"), ("ht", "Haiti"), ("hu", "Hungary"), ("id", "Indonesia"),
-        ("ie", "Ireland"), ("il", "Israel"), ("in", "India"), ("iq", "Iraq"), ("ir", "Iran"), ("is", "Iceland"), ("it", "Italy"),
-        ("jm", "Jamaica"), ("jo", "Jordan"), ("jp", "Japan"), ("ke", "Kenya"), ("kr", "South Korea"), ("kw", "Kuwait"),
-        ("kz", "Kazakhstan"), ("lb", "Lebanon"), ("lk", "Sri Lanka"), ("lt", "Lithuania"), ("lu", "Luxembourg"), ("lv", "Latvia"),
-        ("ma", "Morocco"), ("md", "Moldova"), ("me", "Montenegro"), ("mk", "North Macedonia"), ("mn", "Mongolia"), ("mt", "Malta"),
-        ("mx", "Mexico"), ("my", "Malaysia"), ("ng", "Nigeria"), ("ni", "Nicaragua"), ("nl", "Netherlands"), ("no", "Norway"),
-        ("np", "Nepal"), ("nz", "New Zealand"), ("om", "Oman"), ("pa", "Panama"), ("pe", "Peru"), ("ph", "Philippines"),
-        ("pk", "Pakistan"), ("pl", "Poland"), ("pr", "Puerto Rico"), ("pt", "Portugal"), ("py", "Paraguay"), ("qa", "Qatar"),
-        ("ro", "Romania"), ("rs", "Serbia"), ("ru", "Russia"), ("sa", "Saudi Arabia"), ("se", "Sweden"), ("sg", "Singapore"),
-        ("si", "Slovenia"), ("sk", "Slovakia"), ("sv", "El Salvador"), ("th", "Thailand"), ("tn", "Tunisia"), ("tr", "Turkey"),
-        ("tt", "Trinidad and Tobago"), ("tw", "Taiwan"), ("ua", "Ukraine"), ("uk", "United Kingdom"), ("us", "United States"),
-        ("uy", "Uruguay"), ("uz", "Uzbekistan"), ("ve", "Venezuela"), ("vn", "Vietnam"), ("xk", "Kosovo"), ("za", "South Africa"),
-    ];
-    C.iter().find(|(c, _)| *c == code).map(|(_, n)| *n)
-}
 
 /// "ALL_SOURCES" -> "All Sources"; "UnitedStates-Locals" -> "United States - Locals"
 fn words(s: &str) -> String {
