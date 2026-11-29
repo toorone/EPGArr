@@ -4,6 +4,21 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.11.3 — 2026-11-29: the same layout everywhere
+
+### Changed
+- **TheSportsDB API key** is right below the TMDB key, in Settings and in Get
+  started, with a link to get your own key. The TMDB key has its link as a
+  button too.
+- Every page follows the same layout: a card's own buttons are at its top right
+  (Build all guides now, Start / Pause, Back up now, Restore, Check now, Build
+  now on a guide), a table row's buttons at the right end of the row, and a
+  form's Save and Cancel below its fields at the left.
+- A guide's status has the same words and look on the Dashboard, Guides and
+  Activity pages, and only the guide being built says "In progress" (before,
+  building all guides marked every one of them). Build buttons say "Build now"
+  everywhere.
+
 ## 0.11.2 — 2026-11-29: TheSportsDB in the background; Activity page
 
 ### Changed

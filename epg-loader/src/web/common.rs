@@ -118,6 +118,30 @@ pub fn source_label(src: &str) -> String {
     }
 }
 
+/// The guide being built now, if any.
+pub fn building_now(app: &App) -> Option<i64> {
+    if super::jobs::build_running(app) {
+        app.db().ok().and_then(|c| crate::db::building_guide(&c))
+    } else {
+        None
+    }
+}
+
+/// A guide's status as (pill class, words): the same on every page.
+pub fn guide_state(g: &crate::db::Guide, st: &serde_json::Value, building: Option<i64>) -> (&'static str, &'static str) {
+    if building == Some(g.id) {
+        ("building", "In progress")
+    } else if !g.enabled {
+        ("off", "Off")
+    } else if st_i64(st, "built_at_unix") == 0 {
+        ("none", "Not built yet")
+    } else if !st.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
+        ("failed", "Last build failed")
+    } else {
+        ("ok", "Up to date")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -100,24 +100,13 @@ fn render(app: &Shared, ctx: &Ctx, headers: &HeaderMap, guides: &[db::Guide], op
     let csrf = csrf_field(ctx);
     let hours = default_hours(app);
     let building = jobs::build_running(app);
-    let job_label = app.jobs.running().map(|j| j.label).unwrap_or_default();
+    let now_building = super::common::building_now(app);
     let mut cards = String::new();
     for g in guides {
         let (url, gz_url) = guide_urls(headers, g);
         let st = guide_status(app, g);
         let built = st_i64(&st, "built_at_unix");
-        let mine = building && (job_label.is_empty() || job_label == "Guide build" || job_label == format!("Guide build: {}", g.name));
-        let (pill, label) = if !g.enabled {
-            ("off", "Off")
-        } else if mine {
-            ("building", "Building")
-        } else if built == 0 {
-            ("none", "Not built yet")
-        } else if !st.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
-            ("failed", "Last build failed")
-        } else {
-            ("ok", "Up to date")
-        };
+        let (pill, label) = super::common::guide_state(g, &st, now_building);
         let h = g.refresh_hours.filter(|h| *h > 0.0).unwrap_or(hours);
         let next = if built > 0 && g.enabled {
             let due = (timeutil::now_unix()).max(built + (h * 3600.0).round() as i64);
@@ -152,7 +141,7 @@ fn render(app: &Shared, ctx: &Ctx, headers: &HeaderMap, guides: &[db::Guide], op
         };
         let has_file = app.output_dir.join("guides").join(format!("{}.xml", g.slug)).is_file();
         cards.push_str(&format!(
-            r#"<article class="card guide-card{off}" data-id="{id}"><div class="hero-head">{handle}<h2>{tv}{name}</h2><span class="pill pill-{pill}" data-live="gp-{id}">{label}</span></div><p class="muted guide-src" data-live="gs-{id}">{src}{days} · every {every} h</p><div data-live="gc-{id}">{check}{err}</div><dl class="guide-facts" data-live="gf-{id}"><dt>Channels</dt><dd>{ch}</dd><dt>Programmes</dt><dd>{pr}</dd><dt>Last update</dt><dd>{last}</dd><dt>Next update</dt><dd>{nxt}</dd></dl><div class="url-box"><span class="url-fmt" role="group" aria-label="File format"><button type="button" class="on" data-for="url-{slug}" data-url="{url}">XML</button><button type="button" data-for="url-{slug}" data-url="{gz}">GZ</button></span><input type="text" id="url-{slug}" value="{url}" readonly aria-label="{name} guide address"><button type="button" class="copy" data-for="url-{slug}"{nf}>{copy}<span>Copy</span></button></div><div class="guide-actions"><form method="post" class="inline">{csrf}<input type="hidden" name="action" value="build_guide"><input type="hidden" name="id" value="{id}"><button class="ga-primary" data-live="gb-{id}"{dis}>{play}Build now</button></form><span class="ga-right"><a class="ga-icon" href="tv?guide={slug}" title="View in TV Guide" aria-label="View {name} in TV Guide">{eye}</a><button type="button" class="ga-icon" title="Edit" aria-label="Edit {name}" data-edit="{data}">{edit}</button><details class="ga-more"><summary aria-label="More actions" title="More actions"><span aria-hidden="true">&#8943;</span></summary><div class="ga-menu"><form method="post">{csrf}<input type="hidden" name="action" value="test_guide"><input type="hidden" name="id" value="{id}"><button>Test source</button></form><form method="post">{csrf}<input type="hidden" name="action" value="toggle_guide"><input type="hidden" name="id" value="{id}"><button>{toggle}</button></form>{delete}</div></details></span></div></article>"#,
+            r#"<article class="card guide-card{off}" data-id="{id}"><div class="hero-head">{handle}<h2>{tv}{name}</h2><div class="head-actions"><form method="post" class="inline">{csrf}<input type="hidden" name="action" value="build_guide"><input type="hidden" name="id" value="{id}"><button class="secondary" data-live="gb-{id}"{dis}>{play}Build now</button></form><a class="ga-icon" href="tv?guide={slug}" title="View in TV Guide" aria-label="View {name} in TV Guide">{eye}</a><button type="button" class="ga-icon" title="Edit" aria-label="Edit {name}" data-edit="{data}">{edit}</button><details class="ga-more"><summary aria-label="More actions" title="More actions"><span aria-hidden="true">&#8943;</span></summary><div class="ga-menu"><form method="post">{csrf}<input type="hidden" name="action" value="test_guide"><input type="hidden" name="id" value="{id}"><button>Test source</button></form><form method="post">{csrf}<input type="hidden" name="action" value="toggle_guide"><input type="hidden" name="id" value="{id}"><button>{toggle}</button></form>{delete}</div></details></div></div><p class="guide-src"><span class="pill pill-{pill}" data-live="gp-{id}">{label}</span><span class="muted" data-live="gs-{id}">{src}{days} · every {every} h</span></p><div data-live="gc-{id}">{check}{err}</div><dl class="guide-facts" data-live="gf-{id}"><dt>Channels</dt><dd>{ch}</dd><dt>Programmes</dt><dd>{pr}</dd><dt>Last update</dt><dd>{last}</dd><dt>Next update</dt><dd>{nxt}</dd></dl><div class="url-box"><span class="url-fmt" role="group" aria-label="File format"><button type="button" class="on" data-for="url-{slug}" data-url="{url}">XML</button><button type="button" data-for="url-{slug}" data-url="{gz}">GZ</button></span><input type="text" id="url-{slug}" value="{url}" readonly aria-label="{name} guide address"><button type="button" class="copy" data-for="url-{slug}"{nf}>{copy}<span>Copy</span></button></div></article>"#,
             off = if g.enabled { "" } else { " is-off" },
             id = g.id,
             tv = icon("tv"),

@@ -58,7 +58,7 @@ fn get_started(app: &Shared, ctx: &super::Ctx, guides: &[db::Guide]) -> String {
         r#"<li class="done"><strong>Keys for artwork and info</strong><p class="muted">Your TMDB key is saved, so posters, ratings and descriptions will be added. Keys can be changed in <a href="settings#artwork">Settings › Artwork &amp; info</a>.</p></li>"#.to_string()
     } else {
         format!(
-            r#"<li><strong>Keys for artwork and info (optional)</strong><p class="muted">With a free TMDB key, posters, age ratings and descriptions are added. Without one the guide still works, with channel logos, IMDb ratings, TVmaze and TheSportsDB.</p><form method="post" action="settings" class="start-keys" autocomplete="off">{csrf}<input type="hidden" name="action" value="save_keys"><input type="hidden" name="back" value="index"><label for="sk-tmdb">TMDB API key or read access token</label><div class="url-box"><input type="password" id="sk-tmdb" name="tmdb_api_key" autocomplete="new-password" placeholder="Paste your TMDB key"><a class="button secondary" href="{TMDB_KEY_URL}" target="_blank" rel="noopener">Get a free key ↗</a></div><p class="hint">Sign in or sign up at themoviedb.org; the link opens the page with your key (API Key or API Read Access Token).</p><label for="sk-sports">TheSportsDB API key <span class="muted">(optional)</span></label><input type="text" id="sk-sports" name="sportsdb_key" class="short" placeholder="123 (free test key)"><p class="hint">Leave empty to use the free key.</p><div class="form-actions"><button>Save keys</button></div></form><form method="post" action="settings" class="inline">{csrf}<input type="hidden" name="action" value="skip_setup"><button class="ghost">Skip, I don't need a key</button></form></li>"#,
+            r#"<li><strong>Keys for artwork and info (optional)</strong><p class="muted">With a free TMDB key, posters, age ratings and descriptions are added. Without one the guide still works, with channel logos, IMDb ratings, TVmaze and TheSportsDB.</p><form method="post" action="settings" class="start-keys key-form" autocomplete="off">{csrf}<input type="hidden" name="action" value="save_keys"><input type="hidden" name="back" value="index"><label for="sk-tmdb">TMDB API key or read access token</label><div class="url-box"><input type="password" id="sk-tmdb" name="tmdb_api_key" autocomplete="new-password" placeholder="Paste your TMDB key"><a class="button secondary key-link" href="{TMDB_KEY_URL}" target="_blank" rel="noopener">Get a free key ↗</a></div><p class="hint">Sign in or sign up at themoviedb.org; the link opens the page with your key (API Key or API Read Access Token).</p><label for="sk-sports">TheSportsDB API key <span class="muted">(optional)</span></label><div class="url-box"><input type="text" id="sk-sports" name="sportsdb_key" placeholder="123 (free test key)"><a class="button secondary key-link" href="{SPORTSDB_KEY_URL}" target="_blank" rel="noopener">Get your own key ↗</a></div><p class="hint">Leave empty to use the free key; your own key (paid, at thesportsdb.com) has higher limits.</p><div class="form-actions"><button>Save keys</button><button class="ghost" form="skip-setup">Skip, I don't need a key</button></div></form><form method="post" action="settings" id="skip-setup">{csrf}<input type="hidden" name="action" value="skip_setup"></form></li>"#,
             csrf = csrf_field(ctx),
         )
     };
@@ -79,6 +79,9 @@ fn get_started(app: &Shared, ctx: &super::Ctx, guides: &[db::Guide]) -> String {
 
 /// Where you get a TMDB key (the page shows it once you are signed in).
 pub const TMDB_KEY_URL: &str = "https://www.themoviedb.org/settings/api?language=en-US";
+
+/// Where you get your own TheSportsDB key.
+pub const SPORTSDB_KEY_URL: &str = "https://www.thesportsdb.com/pricing";
 
 pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let ctx = app.ctx(&headers);
@@ -107,7 +110,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
     };
     let cov = coverage(&app, &conn);
     let building = jobs::build_running(&app);
-    let job_label = app.jobs.running().map(|j| j.label).unwrap_or_default();
+    let now_building = super::common::building_now(&app);
     let hours = default_hours(&app);
     let show_all = q.contains_key("history");
     let csrf = csrf_field(&ctx);
@@ -145,18 +148,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         let (url, gz) = guide_urls(&headers, g);
         let st = guide_status(&app, g);
         let built = st_i64(&st, "built_at_unix");
-        let mine = building && (job_label.is_empty() || job_label == "Guide build" || job_label == format!("Guide build: {}", g.name));
-        let (pill, label) = if !g.enabled {
-            ("off", "Off")
-        } else if mine {
-            ("building", "Building")
-        } else if built == 0 {
-            ("none", "Not built yet")
-        } else if !st.get("ok").and_then(|x| x.as_bool()).unwrap_or(false) {
-            ("failed", "Last build failed")
-        } else {
-            ("ok", "Up to date")
-        };
+        let (pill, label) = super::common::guide_state(g, &st, now_building);
         let h = g.refresh_hours.filter(|h| *h > 0.0).unwrap_or(hours);
         let next = if built > 0 && g.enabled { (timeutil::now_unix().max(built + (h * 3600.0).round() as i64) + 899) / 900 * 900 } else { 0 };
         let uid = format!("url-{}", g.slug);
@@ -217,18 +209,19 @@ fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> Stri
             for (id, gid, started, finished, ok, dur, ch, pr, posters, ratings, errs, error, summary) in it.flatten() {
                 count += 1;
                 let res = if finished.is_none() {
-                    "running"
+                    "In progress"
                 } else if ok == Some(true) {
-                    "ok"
+                    "OK"
                 } else if error.as_deref() == Some("cancelled") {
-                    "cancelled"
+                    "Cancelled"
                 } else {
-                    "failed"
+                    "Failed"
                 };
                 let cls = match res {
-                    "ok" => "ok",
-                    "failed" => "fail",
-                    _ => "info",
+                    "OK" => "ok",
+                    "Failed" => "failed",
+                    "In progress" => "building",
+                    _ => "off",
                 };
                 let rs: Value = summary.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
                 let v = |k: &str| match rs.get(k).and_then(|x| x.as_i64()) {
@@ -258,7 +251,7 @@ fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> Stri
                 let err_line = error.as_deref().filter(|e| !e.is_empty()).map(|e| format!(r#"<p class="bad-text mb06">{}</p>"#, esc(e))).unwrap_or_default();
                 let gcell = if several { format!("<td>{}</td>", esc(gid.and_then(|g| names.get(&g).copied()).unwrap_or("—"))) } else { String::new() };
                 rows.push_str(&format!(
-                    r#"<tr class="run-row" tabindex="0" aria-expanded="false" aria-controls="run-{id}"><td class="chev-col"><span class="chev" aria-hidden="true">&#8250;</span></td>{gcell}<td><span class="dot {cls}"></span>{res}{nt}</td><td>{when}</td><td class="num">{dur}</td><td class="num">{ch}</td><td class="num">{pr}</td><td class="num">{logos}</td><td class="num">{posters}</td><td class="num">{groupsadded}</td></tr><tr class="run-detail" id="run-{id}" hidden><td colspan="{cols}">{err_line}<div class="run-grid"><section><h4>Logos</h4><dl><dt>Kept from the source</dt><dd>{l1}</dd><dt>From overrides</dt><dd>{l2}</dd><dt>From tv-logos</dt><dd>{l3}</dd><dt>From iptv-org</dt><dd>{l4}</dd><dt>Still missing</dt><dd>{l5}</dd></dl></section><section><h4>Added to programmes</h4><dl><dt>Posters</dt><dd>{posters}</dd><dt>Ratings</dt><dd>{ratings}</dd><dt>IMDb ratings</dt><dd>{imdb}</dd><dt class="sub">Posters from TVmaze</dt><dd>{tvm}</dd><dt class="sub">Posters from TheSportsDB</dt><dd>{sdb}</dd><dt>Descriptions</dt><dd>{descs}</dd><dt>Groups</dt><dd>{groupsadded}</dd>{groups}</dl></section><section><h4>TMDB titles</h4><dl><dt>Titles in the guide</dt><dd>{t1}</dd><dt>From the cache</dt><dd>{t2}</dd><dt>Looked up</dt><dd>{t3}</dd><dt>Not on TMDB</dt><dd>{t4}</dd><dt>Left for later</dt><dd>{t5}</dd><dt>Skipped (news, sports, filler)</dt><dd>{t6}</dd><dt>TVmaze looked up</dt><dd>{t7}</dd><dt>TheSportsDB left for later</dt><dd>{t8}</dd></dl></section><section><h4>Output</h4><dl><dt>.xml</dt><dd>{xb}</dd><dt>.xml.gz</dt><dd>{gb}</dd><dt>Dropped (days limit)</dt><dd>{dropped}</dd></dl></section></div>{notes_html}</td></tr>"#,
+                    r#"<tr class="run-row" tabindex="0" aria-expanded="false" aria-controls="run-{id}"><td class="chev-col"><span class="chev" aria-hidden="true">&#8250;</span></td>{gcell}<td><span class="pill pill-{cls}">{res}</span>{nt}</td><td>{when}</td><td class="num">{dur}</td><td class="num">{ch}</td><td class="num">{pr}</td><td class="num">{logos}</td><td class="num">{posters}</td><td class="num">{groupsadded}</td></tr><tr class="run-detail" id="run-{id}" hidden><td colspan="{cols}">{err_line}<div class="run-grid"><section><h4>Logos</h4><dl><dt>Kept from the source</dt><dd>{l1}</dd><dt>From overrides</dt><dd>{l2}</dd><dt>From tv-logos</dt><dd>{l3}</dd><dt>From iptv-org</dt><dd>{l4}</dd><dt>Still missing</dt><dd>{l5}</dd></dl></section><section><h4>Added to programmes</h4><dl><dt>Posters</dt><dd>{posters}</dd><dt>Ratings</dt><dd>{ratings}</dd><dt>IMDb ratings</dt><dd>{imdb}</dd><dt class="sub">Posters from TVmaze</dt><dd>{tvm}</dd><dt class="sub">Posters from TheSportsDB</dt><dd>{sdb}</dd><dt>Descriptions</dt><dd>{descs}</dd><dt>Groups</dt><dd>{groupsadded}</dd>{groups}</dl></section><section><h4>TMDB titles</h4><dl><dt>Titles in the guide</dt><dd>{t1}</dd><dt>From the cache</dt><dd>{t2}</dd><dt>Looked up</dt><dd>{t3}</dd><dt>Not on TMDB</dt><dd>{t4}</dd><dt>Left for later</dt><dd>{t5}</dd><dt>Skipped (news, sports, filler)</dt><dd>{t6}</dd><dt>TVmaze looked up</dt><dd>{t7}</dd><dt>TheSportsDB left for later</dt><dd>{t8}</dd></dl></section><section><h4>Output</h4><dl><dt>.xml</dt><dd>{xb}</dd><dt>.xml.gz</dt><dd>{gb}</dd><dt>Dropped (days limit)</dt><dd>{dropped}</dd></dl></section></div>{notes_html}</td></tr>"#,
                     nt = if notes > 0 { format!(r#" <span class="muted">· {notes} note{}</span>"#, if notes > 1 { "s" } else { "" }) } else { String::new() },
                     when = esc(&when(started)),
                     dur = dur.map(|d| format!("{} s", d.round() as i64)).unwrap_or_default(),

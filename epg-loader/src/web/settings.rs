@@ -432,7 +432,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
     let me = ctx.user.clone().unwrap_or_default();
 
     let key_part = if saved_key.is_empty() {
-        format!(r#"<p class="hint">Free at themoviedb.org: <a href="{}" target="_blank" rel="noopener">get your TMDB key ↗</a>. Without it, no posters or ratings are added.</p>"#, super::dash::TMDB_KEY_URL)
+        r#"<p class="hint">Free at themoviedb.org. Without it, no posters or ratings are added from TMDB.</p>"#.to_string()
     } else {
         r#"<label class="check"><input type="checkbox" name="clear_key" value="1"> Remove the saved key (turns TMDB lookups off)</label>"#.to_string()
     };
@@ -459,11 +459,11 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
                 )
             };
             format!(
-                r#"<tr><td><strong>{name}</strong>{you}</td><td>{role}</td><td>{last}</td><td>{status}</td><td class="user-actions"><button type="button" class="ghost" data-pw="{name}">Change password</button>{actions}</td></tr>"#,
+                r#"<tr><td><strong>{name}</strong>{you}</td><td>{role}</td><td>{last}</td><td>{status}</td><td class="row-actions"><button type="button" class="ghost" data-pw="{name}">Change password</button>{actions}</td></tr>"#,
                 you = if is_me { r#" <span class="muted">(you)</span>"# } else { "" },
                 role = if u.role == "admin" { "Admin" } else { "Viewer" },
                 last = if u.last_login > 0 { esc(&when_long(u.last_login)) } else { r#"<span class="muted">never</span>"#.into() },
-                status = if u.disabled { r#"<span class="warn-text">disabled</span>"# } else { r#"<span class="ok-text">active</span>"# },
+                status = if u.disabled { r#"<span class="pill pill-off">Disabled</span>"# } else { r#"<span class="pill pill-ok">Active</span>"# },
             )
         })
         .collect();
@@ -477,7 +477,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
             .map(|b| {
                 let n = esc(&b.name);
                 format!(
-                    r#"<tr><td>{when}</td><td>{made}</td><td class="muted">{sum}</td><td class="num">{kb} KB</td><td class="user-actions"><a class="button ghost" href="settings?backup={url}">Download</a><button class="ghost" form="bk-restore" name="name" value="{n}">Restore</button><button class="ghost danger-text" form="bk-delete" name="name" value="{n}">Delete</button></td></tr>"#,
+                    r#"<tr><td>{when}</td><td>{made}</td><td class="muted">{sum}</td><td class="num">{kb} KB</td><td class="row-actions"><a class="button ghost" href="settings?backup={url}">Download</a><button class="ghost" form="bk-restore" name="name" value="{n}">Restore</button><button class="ghost danger-text" form="bk-delete" name="name" value="{n}">Delete</button></td></tr>"#,
                     when = esc(&when_long(b.time)),
                     made = esc(if b.reason == "before-restore" { "before a restore" } else { &b.reason }),
                     sum = esc(&backup_summary(&app, &b.name)),
@@ -486,7 +486,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
                 )
             })
             .collect();
-        format!(r#"<table class="compact bk-table"><thead><tr><th>When</th><th>Made</th><th>Contains</th><th class="num">Size</th><th></th></tr></thead><tbody>{rows}</tbody></table>"#)
+        format!(r#"<div class="table-scroll"><table class="compact bk-table"><thead><tr><th>When</th><th>Made</th><th>Contains</th><th class="num">Size</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>"#)
     };
 
     let checks = system_checks(&app);
@@ -513,8 +513,11 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <div class="set-panels">
 <section class="card set-panel" id="artwork"><h2>Artwork &amp; info</h2>
 <label for="tmdb_api_key">TMDB API key or read access token</label>
-<input type="password" id="tmdb_api_key" name="tmdb_api_key" value="" autocomplete="new-password" placeholder="{key_ph}">
+<div class="url-box"><input type="password" id="tmdb_api_key" name="tmdb_api_key" value="" autocomplete="new-password" placeholder="{key_ph}"><a class="button secondary key-link" href="{tmdb_url}" target="_blank" rel="noopener">Get a free key ↗</a></div>
 {key_part}
+<label for="sportsdb_key">TheSportsDB API key</label>
+<div class="url-box"><input type="text" id="sportsdb_key" name="sportsdb_key" value="{sportsdb_key}" placeholder="123 (free test key)" autocomplete="off"><a class="button secondary key-link" href="{sports_url}" target="_blank" rel="noopener">Get your own key ↗</a></div>
+<p class="hint">Leave empty to use the free key; your own key (paid, at thesportsdb.com) has higher limits.</p>
 <div class="row"><div><label for="language">Language</label><select id="language" name="language">{language}</select><p class="hint">For titles and descriptions.</p></div>
 <div><label for="rating_country">Rating country</label><select id="rating_country" name="rating_country">{rating_country}</select><p class="hint">Whose age ratings to use.</p></div></div>
 <label class="check"><input type="checkbox" name="tmdb_background" value="1"{c_bg}> Keep looking up titles and sports matches in the background until all are done</label>
@@ -524,9 +527,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <label class="check"><input type="checkbox" name="tvmaze" value="1"{c_tvmaze}> Use TVmaze for series TMDB has no match or poster for</label>
 <p class="hint">Free, no key needed.</p>
 <label class="check"><input type="checkbox" name="sportsdb" value="1"{c_sports}> Use TheSportsDB for sports matches without a poster</label>
-<label for="sportsdb_key">TheSportsDB API key</label>
-<input type="text" id="sportsdb_key" name="sportsdb_key" value="{sportsdb_key}" placeholder="123 (free test key)" class="short" autocomplete="off">
-<p class="hint">Leave empty to use the free key; enter your own for higher limits.</p>
+<p class="hint">Uses the TheSportsDB key above.</p>
 </section>
 <section class="card set-panel" id="logos"><h2>Channel logos</h2>
 <p class="hint mt0">Logos already in your source are always kept.</p>
@@ -541,7 +542,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <p class="hint">Default for every guide; a guide can set its own on the <a href="guides">Guides</a> page.</p>
 </section>
 <section class="card set-panel" id="users"><h2>Users</h2>
-<table class="compact users-table"><thead><tr><th>Username</th><th>Role</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody data-live="users">{user_rows}</tbody></table>
+<div class="table-scroll"><table class="compact users-table"><thead><tr><th>Username</th><th>Role</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody data-live="users">{user_rows}</tbody></table></div>
 <div class="user-pw" id="user-pw" hidden><h3 class="adv-h">Change password for <span id="user-pw-name"></span></h3>
 <input form="user-setpw" type="hidden" name="username" id="user-pw-user">
 <div class="row"><div><label for="upw1">New password</label><input form="user-setpw" type="password" id="upw1" name="new_password" autocomplete="new-password" minlength="8"><p class="hint">At least 8 characters.</p></div>
@@ -551,20 +552,17 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <div class="row"><div><label for="nu-name">Username</label><input form="user-add" type="text" id="nu-name" name="username" maxlength="32" autocomplete="off"><p class="hint">Letters, digits, dots, dashes or underscores.</p></div>
 <div><label for="nu-pw1">Password</label><input form="user-add" type="password" id="nu-pw1" name="new_password" autocomplete="new-password" minlength="8"><p class="hint">At least 8 characters.</p></div>
 <div><label for="nu-pw2">Repeat it</label><input form="user-add" type="password" id="nu-pw2" name="confirm_password" autocomplete="new-password"></div><div><label for="nu-role">Role</label><select form="user-add" id="nu-role" name="role"><option value="viewer">Viewer: TV Guide only</option><option value="admin">Admin: can change everything</option></select></div></div>
-<button form="user-add">Add user</button>
+<div class="form-actions"><button form="user-add">Add user</button></div>
 </section>
-<section class="card set-panel" id="backups"><h2>Backups</h2>
+<section class="card set-panel" id="backups"><div class="hero-head"><h2>Backups</h2><div class="head-actions"><button form="bk-create">Back up now</button><label class="button secondary bk-upload">Restore from a file…<input form="bk-upload" type="file" name="file" accept=".gz,application/gzip" data-autosubmit></label></div></div>
 <p class="hint mt0">Settings, guides, channel overrides, your TMDB matches, users and custom logos. One is made every day automatically and before every restore; the newest {keep} are kept in the data folder.</p>
-<div class="form-actions mt0"><button form="bk-create">Back up now</button>
-<label class="button secondary bk-upload">Restore from a file…<input form="bk-upload" type="file" name="file" accept=".gz,application/gzip" data-autosubmit></label></div>
 <div data-live="backups">{bk_table}</div>
 </section>
 <section class="card set-panel" id="advanced"><h2>Advanced</h2>
-<h3 class="adv-h">Program</h3>
+<div class="hero-head"><h3 class="adv-h">Program</h3><div class="head-actions"><span class="muted" id="upd-result" role="status"></span><button type="button" class="secondary" id="upd-now">Check now</button></div></div>
 <dl><dt>Version</dt><dd>EPGArr {version} (Docker image)</dd><dt>Database schema</dt><dd>{schema}</dd></dl>
 <p class="hint">To update: docker compose pull, then docker compose up -d. Your data in /data stays.</p>
 <label class="check"><input type="checkbox" name="update_check" value="1"{c_update}> Check GitHub for new versions</label>
-<div class="form-actions mt0"><button type="button" class="secondary" id="upd-now">Check now</button><span class="muted" id="upd-result" role="status"></span></div>
 <p class="hint">Every hour and when someone logs in. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>
 <details class="adv-checks" id="adv-checks"{open}><summary>System checks · <span class="{bad_cls}" data-live="chk-n">{bad_text}</span></summary><ul class="adv-check-list" data-live="chk">{check_items}</ul></details>
 <h3 class="adv-h">Sources</h3>
@@ -587,6 +585,8 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         c_imdb = checked(on("imdb_ratings", "1", "0")),
         c_tvmaze = checked(on("tvmaze", "1", "0")),
         c_sports = checked(on("sportsdb", "1", "0")),
+        tmdb_url = super::dash::TMDB_KEY_URL,
+        sports_url = super::dash::SPORTSDB_KEY_URL,
         sportsdb_key = esc(&v("sportsdb_key", "")),
         c_logo = checked(on("logo_source", "iptv-org", "off")),
         c_lan = checked(v("allow_lan_sources", "0") == "1"),

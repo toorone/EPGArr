@@ -106,7 +106,7 @@ main { padding: 1rem 2rem 3rem; max-width: none; }
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-top: 0.9rem; }
 .card-actions form, .card-actions button { margin: 0; }
 /* Activity page */
-.act-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 0.75rem 1.5rem; }
+.act-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1.5rem; }
 .act-state { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 1.35rem; font-weight: 650; }
 .act-state::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); }
 .act-state.s-running::before { background: #3fbf7f; box-shadow: 0 0 0 4px rgba(63, 191, 127, 0.2); animation: act-pulse 1.6s infinite; }
@@ -137,7 +137,7 @@ main { padding: 1rem 2rem 3rem; max-width: none; }
 .gr-name { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .gr-facts { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; font-size: 0.86rem; }
 .gr-url { margin: 0; }
-.gr-build button { margin: 0; }
+.gr-build { display: flex; }
 @media (max-width: 1100px) { .guide-row { grid-template-columns: 1fr auto; } .gr-facts, .gr-url { grid-column: 1 / -1; } .gr-build { grid-column: 2; grid-row: 1; } }
 details.notes summary { cursor: pointer; display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
 details.notes summary svg { width: 18px; height: 18px; color: var(--accent); }
@@ -150,14 +150,14 @@ table.compact td, table.compact th { padding-top: 0.4rem; padding-bottom: 0.4rem
 .guide-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1.25rem; align-items: start; }
 .guide-list > .card { margin: 0; }
 .guide-card.is-off { opacity: 0.6; }
-.guide-src { margin: 0 0 0.6rem; font-size: 0.88rem; }
+.guide-src { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 0.6rem; font-size: 0.88rem; }
 .guide-err { margin: 0 0 0.6rem; font-size: 0.88rem; }
 .guide-test { margin: 0 0 0.6rem; font-size: 0.85rem; }
 .guide-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.2rem 1rem; margin: 0 0 0.9rem; }
 .guide-facts dt { grid-row: 1; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
 .guide-facts dd { grid-row: 2; margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-.guide-actions, .form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.9rem; }
-.guide-actions form, .guide-actions button, .guide-actions .button, .form-actions button, .form-actions .button { margin: 0; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.9rem; }
+.form-actions button, .form-actions .button { margin: 0; }
 .g-dialog { width: min(720px, calc(100vw - 2rem)); padding: 0; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--panel); color: var(--text); box-shadow: var(--shadow-3); }
 .g-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 .g-dialog .guide-form { padding: 1.25rem 1.5rem; }
@@ -199,7 +199,7 @@ input.short { max-width: 8rem; }
 .act-summary a { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.9rem; border-radius: 999px; background: var(--accent-soft); color: var(--text); font-size: 0.9rem; }
 .act-summary a:hover { text-decoration: none; filter: brightness(1.15); }
 .act-summary svg { width: 16px; height: 16px; color: var(--accent); }
-.act-controls button { margin: 0; }
+.act-head .head-actions { flex: none; }
 .act-progress { height: 16px; margin: 1.1rem 0 0.8rem; }
 .act-figures { display: flex; flex-wrap: wrap; gap: 0.4rem 2rem; align-items: baseline; font-size: 1.05rem; }
 .act-counts { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
@@ -348,7 +348,7 @@ dd { margin: 0; word-break: break-word; }
 .dot.info { background: #6f8cff; box-shadow: 0 0 10px rgba(111, 140, 255, 0.5); }
 
 .inline { display: inline; }
-.inline button { margin-top: 0.35rem; margin-right: 0.35rem; }
+.inline button { margin: 0; }
 
 .badge {
   margin-left: auto; min-width: 1.35rem; height: 1.35rem; padding: 0 0.4rem;
@@ -599,11 +599,8 @@ main.wide { max-width: none; }
   .g-tag.rating { color: #b26b06; }
   .search-field input:hover { border-color: rgba(15, 23, 42, 0.2); }
   .search-clear:hover { background: rgba(15, 23, 42, 0.06); }
-}/* Guide card actions: one main action, the rest in a menu */
-.guide-actions { gap: 0.5rem; }
-.guide-actions .button, .guide-actions button { display: inline-flex; align-items: center; gap: 0.4rem; height: 36px; padding: 0 0.9rem; font-size: 0.9rem; }
-.guide-actions svg { width: 15px; height: 15px; }
-.ga-more { position: relative; margin-left: auto; }
+}/* Guide card: icons and the rest in a menu */
+.ga-more { position: relative; }
 .ga-more summary { list-style: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; cursor: pointer; color: var(--muted); font-size: 1.3rem; line-height: 1; }
 .ga-more summary::-webkit-details-marker { display: none; }
 .ga-more summary:hover, .ga-more[open] summary { background: rgba(255, 255, 255, 0.06); color: var(--text); }
@@ -612,11 +609,7 @@ main.wide { max-width: none; }
 .ga-menu button { width: 100%; justify-content: flex-start; margin: 0; background: transparent; box-shadow: none; color: var(--text); border-radius: 8px; }
 .ga-menu button:hover { background: rgba(255, 255, 255, 0.06); filter: none; }
 @media (prefers-color-scheme: light) { .ga-more summary:hover, .ga-more[open] summary, .ga-menu button:hover { background: rgba(15, 23, 42, 0.06); } }
-.guide-card .guide-actions { flex-wrap: nowrap; margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
-.ga-right { display: flex; align-items: center; gap: 0.25rem; margin-left: auto; }
-.ga-right .ga-more { margin-left: 0; }
 .ga-icon { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; margin: 0; border-radius: 10px; background: transparent; box-shadow: none; color: var(--muted); }
-.guide-actions .ga-icon { padding: 0; }
 .ga-icon svg { width: 18px; height: 18px; }
 .ga-icon:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); text-decoration: none; filter: none; }
 .ga-icon:focus-visible, .ga-more summary:focus-visible, .ga-menu button:focus-visible { outline: none; box-shadow: var(--focus); }
@@ -663,8 +656,8 @@ table.runs tr.run-detail td { background: rgba(255, 255, 255, 0.02); padding: 0.
 .logo-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .g-tag.star { color: #f5c451; border-color: rgba(245, 196, 81, 0.4); }
 .users-table { margin-bottom: 1rem; }
-.user-actions { text-align: right; white-space: nowrap; }
-.user-actions button { margin: 0 0 0 0.25rem; }
+.row-actions { text-align: right; white-space: nowrap; }
+.row-actions button { margin: 0 0 0 0.25rem; }
 .user-pw { margin: 0 0 1.2rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; }
 /* Pages have no title row; a slim toolbar holds page actions when there are any. */
 .page-tools { justify-content: flex-end; align-items: center; padding-top: 1.25rem; padding-bottom: 0; }
@@ -706,7 +699,6 @@ table.runs tr.run-detail td { background: rgba(255, 255, 255, 0.02); padding: 0.
 .drag-handle { display: grid; place-items: center; width: 26px; height: 30px; margin: 0 0.2rem 0 -0.4rem; padding: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--muted); cursor: grab; letter-spacing: -0.3em; font-size: 0.95rem; }
 .drag-handle:hover, .drag-handle:focus-visible { color: var(--text); background: rgba(255, 255, 255, 0.06); filter: none; }
 .guide-card .hero-head { justify-content: flex-start; }
-.guide-card .hero-head .pill { margin-left: auto; }
 .guide-card.dragging { opacity: 0.35; outline: 2px dashed var(--accent); outline-offset: 2px; }
 .toast { position: fixed; right: 1.5rem; bottom: 1.5rem; z-index: 50; padding: 0.6rem 1rem; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); box-shadow: var(--shadow-3); color: var(--text); font-size: 0.9rem; }
 .toast.bad { border-color: #d25454; color: #e06a6a; }
@@ -824,8 +816,6 @@ main.page-guide { padding-bottom: 1rem; }
 
 /* Get started: the keys form */
 .start-keys { margin-top: 0.4rem; }
-.start-keys .url-box { gap: 0.5rem; }
-.start-keys .url-box .button { flex: none; margin: 0; white-space: nowrap; }
 .start-keys .form-actions { margin-top: 0.6rem; }
 
 /* TV Guide: back-to-the-top button in the guide's bottom-right corner. */
@@ -914,3 +904,25 @@ p.mb06 { margin: 0 0 0.6rem; }
 p.mb08 { margin: 0 0 0.8rem; }
 #act-bar, #sp-bar { width: 0; }
 #upd-result.new-text, .busy-text { color: var(--accent); }
+
+/* Placement, the same on every page:
+   - a card's own actions: top right, in line with its title (.hero-head or .act-head with .head-actions);
+   - a table row's actions: at the right end of the row (.row-actions);
+   - a form's Save and Cancel: below its fields, at the left (.form-actions);
+   - a field with a helper (Get a key, Test source): the button right of the field (.url-box). */
+.head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; margin-left: auto; }
+.head-actions form, .head-actions button, .head-actions .button { margin: 0; }
+.hero-head .adv-h { margin: 0; }
+.url-box .button { flex: none; margin: 0; white-space: nowrap; }
+.url-box:has(> .button) { gap: 0.5rem; }
+.row-actions form { display: inline; }
+td.row-actions { vertical-align: middle; }
+table.compact td { vertical-align: middle; }
+.pill { white-space: nowrap; }
+.guide-card .head-actions { gap: 0.25rem; flex-wrap: nowrap; }
+.guide-card .hero-head h2 { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 3rem); overflow-wrap: anywhere; }
+.card h2 svg { flex: none; }
+/* Both key links as wide as each other, so the fields line up. */
+.key-link { min-width: 11.5rem; justify-content: center; }
+@media (max-width: 600px) { .url-box:has(.key-link) { flex-wrap: wrap; } .url-box:has(.key-link) input { flex: 1 1 100%; } .key-link { width: 100%; } }
+.guide-card .head-actions button.secondary { height: 36px; padding: 0 0.9rem; font-size: 0.9rem; white-space: nowrap; }
