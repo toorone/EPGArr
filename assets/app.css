@@ -146,10 +146,10 @@ table.compact td, table.compact th { padding-top: 0.4rem; padding-bottom: 0.4rem
 .g-tools-top { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
 .g-pick { position: relative; display: flex; align-items: center; margin: 0; }
 .g-pick > svg { position: absolute; left: 0.75rem; width: 17px; height: 17px; color: var(--accent); pointer-events: none; }
-.guide-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1.25rem; align-items: start; }
-.guide-list > .card { margin: 0; }
+.guide-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1.25rem; align-items: stretch; }
+.guide-list > .card { margin: 0; min-width: 0; }
 .guide-card.is-off { opacity: 0.6; }
-.guide-src { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 0.6rem; font-size: 0.88rem; }
+.guide-src { margin: 0 0 0.6rem; font-size: 0.88rem; }
 .guide-err { margin: 0 0 0.6rem; font-size: 0.88rem; }
 .guide-test { margin: 0 0 0.6rem; font-size: 0.85rem; }
 .guide-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.2rem 1rem; margin: 0 0 0.9rem; }
@@ -162,7 +162,7 @@ table.compact td, table.compact th { padding-top: 0.4rem; padding-bottom: 0.4rem
 .g-dialog .guide-form { padding: 1.25rem 1.5rem; }
 .g-dialog .url-box { margin-top: 0; }
 .danger-text { color: #e06a6a; }
-@media (max-width: 640px) { .guide-list { grid-template-columns: 1fr; } .guide-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .guide-facts dt, .guide-facts dd { grid-row: auto; } }
+@media (max-width: 640px) { .guide-list { grid-template-columns: minmax(0, 1fr); } .guide-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .guide-facts dt, .guide-facts dd { grid-row: auto; } }
 /* Settings */
 .set-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1.25rem; align-items: start; }
 .set-tabs { position: sticky; top: 1rem; display: flex; flex-direction: column; gap: 0.25rem; }
@@ -919,9 +919,16 @@ td.row-actions { vertical-align: middle; }
 table.compact td { vertical-align: middle; }
 .pill { white-space: nowrap; }
 .guide-card .head-actions { gap: 0.25rem; flex-wrap: nowrap; }
-.guide-card .hero-head h2 { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 3rem); overflow-wrap: anywhere; }
+/* Every guide card has the same rows, whatever the name: name and icons; status and Build now;
+   source; figures; address. Cards in a row are equally high, with the address at the bottom. */
+.guide-card { display: flex; flex-direction: column; }
+.guide-card > .url-box { margin-top: auto; }
+.guide-card .hero-head { flex-wrap: nowrap; min-height: 36px; }
+.guide-card .hero-head h2 { flex: 1; min-width: 0; }
+.guide-card .hero-head h2 span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guide-state { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.5rem; }
+.guide-state button { height: 36px; padding: 0 0.9rem; font-size: 0.9rem; white-space: nowrap; }
 .card h2 svg { flex: none; }
 /* Both key links as wide as each other, so the fields line up. */
 .key-link { min-width: 11.5rem; justify-content: center; }
 @media (max-width: 600px) { .url-box:has(.key-link) { flex-wrap: wrap; } .url-box:has(.key-link) input { flex: 1 1 100%; } .key-link { width: 100%; } }
-.guide-card .head-actions button.secondary { height: 36px; padding: 0 0.9rem; font-size: 0.9rem; white-space: nowrap; }

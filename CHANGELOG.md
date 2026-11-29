@@ -4,6 +4,12 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.11.5 — 2026-11-29: guide cards
+
+### Fixed
+- Guide cards all have the same layout and height, whatever the length of the
+  guide's name (a long name is shortened, the whole name shows on hover).
+
 ## 0.11.4 — 2026-11-29: Dashboard
 
 ### Removed
