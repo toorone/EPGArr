@@ -932,3 +932,6 @@ table.compact td { vertical-align: middle; }
 /* Both key links as wide as each other, so the fields line up. */
 .key-link { min-width: 11.5rem; justify-content: center; }
 @media (max-width: 600px) { .url-box:has(.key-link) { flex-wrap: wrap; } .url-box:has(.key-link) input { flex: 1 1 100%; } .key-link { width: 100%; } }
+
+/* Build history: the change since the previous build, before the total so the totals line up. */
+.delta { margin-right: 0.25rem; font-size: 0.8rem; }

@@ -4,6 +4,15 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.11.6 — 2026-11-29: build history
+
+### Changed
+- Recent builds: the numbers are totals for the whole guide, and the headings
+  say so (Logos, Posters and Groups instead of "added"). Next to each one is the
+  change since that guide's previous successful build, e.g. +132,753; nothing
+  when it did not change.
+- A build cut short by a restart says "Interrupted" instead of "Failed".
+
 ## 0.11.5 — 2026-11-29: guide cards
 
 ### Fixed
