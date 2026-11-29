@@ -25,6 +25,16 @@ pub fn json_script(v: &serde_json::Value) -> String {
     v.to_string().replace('<', "\\u003c").replace('>', "\\u003e").replace('&', "\\u0026")
 }
 
+/// Values for the page's scripts. Data, not code: the Content-Security-Policy
+/// allows no inline scripts. boot.js makes them window.<name>.
+pub fn page_data(v: &serde_json::Value) -> String {
+    format!(
+        r#"<script type="application/json" id="epg-data">{}</script><script src="assets/boot.js?v={}"></script>"#,
+        json_script(v),
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 pub fn icon(name: &str) -> String {
     let d = match name {
         "logo" => r#"<circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.48M7.76 16.24a6 6 0 0 1 0-8.48M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/>"#,

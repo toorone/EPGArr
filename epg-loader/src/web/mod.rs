@@ -244,6 +244,13 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
+/// Scripts, styles, data and forms only from EPGArr's own files, nothing inline;
+/// pictures (logos, posters) from anywhere on the web.
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: http: https:; connect-src 'self'; \
+                   form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+/// For files (guides are XML from elsewhere: opened in a browser, nothing in them may run).
+const FILE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
+
 /// Add the session cookie when the session is new.
 pub fn with_cookie(ctx: &Ctx, mut r: Response) -> Response {
     if ctx.new_session {
@@ -252,17 +259,16 @@ pub fn with_cookie(ctx: &Ctx, mut r: Response) -> Response {
             r.headers_mut().append(header::SET_COOKIE, v);
         }
     }
-    r.headers_mut().insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
-    r.headers_mut().insert("X-Frame-Options", HeaderValue::from_static("SAMEORIGIN"));
-    // Scripts, styles and forms only from EPGArr itself; pictures from anywhere (logos, posters).
-    r.headers_mut().insert(
-        "Content-Security-Policy",
-        HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: blob:; \
-             connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'",
-        ),
-    );
-    r.headers_mut().insert("Referrer-Policy", HeaderValue::from_static("same-origin"));
+    r
+}
+
+/// On every answer, errors included (files have their own policy already).
+async fn secure(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.entry("Content-Security-Policy").or_insert(HeaderValue::from_static(CSP));
+    h.insert("X-Content-Type-Options", HeaderValue::from_static("nosniff"));
+    h.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
+    h.insert("Referrer-Policy", HeaderValue::from_static("same-origin"));
     r
 }
 
@@ -332,6 +338,7 @@ async fn send_file(dir: &Path, rel: &str, cache: &'static str) -> Response {
     let mut r = Response::new(Body::from_stream(tokio_util::io::ReaderStream::new(file)));
     r.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(&path)));
     r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    r.headers_mut().insert("Content-Security-Policy", HeaderValue::from_static(FILE_CSP));
     if let Ok(v) = HeaderValue::from_str(&len.to_string()) {
         r.headers_mut().insert(header::CONTENT_LENGTH, v);
     }
@@ -500,6 +507,7 @@ pub fn router(app: Shared) -> Router {
         .route("/assets/{*rel}", get(assets))
         .route("/guides/{*rel}", get(guide_files))
         .route("/logos/{*rel}", get(logo_files))
+        .layer(axum::middleware::map_response(secure))
         .with_state(app)
 }
 

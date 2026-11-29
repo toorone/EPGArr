@@ -8,6 +8,7 @@
 //! Programmes are matched between the passes by their position, so both
 //! passes must count top-level <programme> elements the same way.
 
+use crate::source::is_web_link;
 use anyhow::{anyhow, Result};
 use quick_xml::events::{BytesCData, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
@@ -117,8 +118,13 @@ fn drops_icon(e: &BytesStart, channel_gets_logo: bool, replacing_icon: bool) -> 
     (channel_gets_logo && e.name().as_ref() == b"icon") || (replacing_icon && is_blank_icon(e))
 }
 
+/// An <icon> whose link is something else than http(s): never passed on.
+fn is_bad_icon(e: &BytesStart) -> bool {
+    e.name().as_ref() == b"icon" && attr(e, b"src").is_some_and(|s| !s.trim().is_empty() && !is_web_link(&s))
+}
+
 fn has_src(e: &BytesStart) -> bool {
-    attr(e, b"src").map_or(false, |s| !s.trim().is_empty())
+    attr(e, b"src").is_some_and(|s| is_web_link(&s))
 }
 
 fn open_top(e: &BytesStart) -> Top {
@@ -355,6 +361,8 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
     let mut skip_to: Option<usize> = None;
     let mut pending_plan: Option<&ProgPlan> = None;
     let mut pending_logo: Option<&String> = None;
+    // A programme's <image>link</image> is held back until its link is known.
+    let mut image: Option<(usize, Vec<Event<'static>>, String)> = None;
 
     loop {
         let event = match reader.read_event_into(&mut buf) {
@@ -373,6 +381,31 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                 }
                 Event::Eof => break,
                 _ => {}
+            }
+            buf.clear();
+            continue;
+        }
+
+        if let Some((level, held, link)) = image.as_mut() {
+            match &event {
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth = depth.saturating_sub(1),
+                Event::Text(t) => link.push_str(&text_of(t)),
+                Event::CData(c) => link.push_str(&cdata_of(c)),
+                _ => {}
+            }
+            let eof = matches!(event, Event::Eof);
+            held.push(event.into_owned());
+            if depth == *level && !eof {
+                if is_web_link(link) {
+                    for ev in std::mem::take(held) {
+                        writer.write_event(ev)?;
+                    }
+                }
+                image = None;
+            }
+            if eof {
+                break;
             }
             buf.clear();
             continue;
@@ -400,8 +433,13 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                         }
                         _ => {}
                     }
-                } else if depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon) {
+                } else if is_bad_icon(&e) || (depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon)) {
                     drop_it = true;
+                } else if depth >= 2 && e.name().as_ref() == b"image" {
+                    image = Some((depth, vec![Event::Start(e.into_owned())], String::new()));
+                    depth += 1;
+                    buf.clear();
+                    continue;
                 }
                 if drop_it {
                     skip_to = Some(depth);
@@ -439,7 +477,7 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                     } else {
                         writer.write_event(Event::Empty(e))?;
                     }
-                } else if depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon) {
+                } else if is_bad_icon(&e) || (depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon)) {
                     // dropped
                 } else {
                     writer.write_event(Event::Empty(e))?;
@@ -545,6 +583,28 @@ mod tests {
     fn rewrite_without_plans_is_identity() {
         let out = rewrite(SAMPLE, &HashMap::new(), &[]).unwrap();
         assert_eq!(out, SAMPLE);
+    }
+
+    #[test]
+    fn only_http_pictures_are_passed_on() {
+        let xml = br#"<tv><channel id="A"><display-name>A</display-name><icon src="javascript:alert(1)"/></channel>
+<channel id="B"><display-name>B</display-name><icon src="https://x/b.png"></icon></channel>
+<programme start="20240101000000 +0000" channel="A"><title>T</title><icon src="data:text/html,x"></icon><image type="poster">file:///etc/passwd</image><image>https://x/p.jpg</image><credits><actor>Al<image type="person">javascript:1</image></actor></credits><rating><value>PG</value><icon src="//x/r.png"/></rating><desc>kept</desc></programme></tv>"#;
+        let s = scan(xml).unwrap();
+        assert!(!s.channels[0].has_icon && s.channels[0].icon.is_none() && s.channels[1].has_icon);
+        assert!(!s.programmes[0].has_icon && s.programmes[0].icon.is_none());
+        let out = String::from_utf8(rewrite(xml, &HashMap::new(), &[ProgPlan::default()]).unwrap()).unwrap();
+        for bad in ["javascript:", "data:", "file:", "//x/r.png"] {
+            assert!(!out.contains(bad), "{bad} in {out}");
+        }
+        for ok in ["https://x/b.png", "<image>https://x/p.jpg</image>", "<value>PG</value>", "<actor>Al</actor>", "<desc>kept</desc>", "</programme></tv>"] {
+            assert!(out.contains(ok), "{ok} missing in {out}");
+        }
+        // With a logo and a poster to add, they take the dropped ones' places.
+        let logos = HashMap::from([("A".to_string(), "https://x/a.png".to_string())]);
+        let plan = ProgPlan { icon: Some("https://x/new.jpg".into()), ..Default::default() };
+        let out = String::from_utf8(rewrite(xml, &logos, &[plan]).unwrap()).unwrap();
+        assert!(out.contains("https://x/a.png") && out.contains("https://x/new.jpg"));
     }
 
     #[test]

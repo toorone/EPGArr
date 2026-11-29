@@ -783,6 +783,7 @@ fn override_logo(o: &ChannelsFile, channel: &str) -> Option<String> {
     o.channels
         .get(channel)
         .and_then(|c| c.logo.as_deref())
+        .filter(|u| source::is_web_link(u))
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(String::from)
@@ -909,10 +910,12 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         .build()
         .context("building HTTP client")?;
 
+    let source_client = source::client(cfg.allow_lan_sources, Duration::from_secs(30), Duration::from_secs(600))?;
+
     // 1. Source
     println!("Fetching the guide source...");
     let raw = tokio::select! {
-        r = source::fetch(&client, &cfg.source_url, &cfg.base_dir) => r?,
+        r = source::fetch(&source_client, &cfg.source_url, &cfg.base_dir, cfg.allow_lan_sources) => r?,
         _ = cancel_requested() => return Err(Cancelled.into()),
     };
     let was_gzip = source::is_gzip(&raw);
@@ -983,7 +986,8 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
                     .and_then(|t| t.lookup(&ch.id, &ch.names, &cfg.logo_country))
                     .map(|u| (u, "tv-logos"))
             })
-            .or_else(|| logo_index.as_ref().and_then(|i| i.lookup(&ch.id, &ch.names)).map(|u| (u, "iptv-org")));
+            .or_else(|| logo_index.as_ref().and_then(|i| i.lookup(&ch.id, &ch.names)).map(|u| (u, "iptv-org")))
+            .filter(|(u, _)| source::is_web_link(u));
         match found {
             Some((url, src)) => {
                 match src {
@@ -1288,7 +1292,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
             .filter(|s| s.found);
         if let Some(s) = show {
             if !p.has_icon && plan.icon.is_none() {
-                if let Some(u) = &s.poster {
+                if let Some(u) = s.poster.as_ref().filter(|u| source::is_web_link(u)) {
                     plan.icon = Some(u.clone());
                     posters += 1;
                     posters_tvmaze += 1;
@@ -1302,7 +1306,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
             }
         }
         // TheSportsDB poster for a sports match.
-        if let Some(u) = sq.as_deref().and_then(|q| sdb.poster(q)) {
+        if let Some(u) = sq.as_deref().and_then(|q| sdb.poster(q)).filter(|u| source::is_web_link(u)) {
             if !p.has_icon && plan.icon.is_none() {
                 plan.icon = Some(u.to_string());
                 posters += 1;

@@ -9,7 +9,7 @@ use serde_json::json;
 use std::collections::HashMap;
 
 use super::common::{ago, default_hours, guide_status, guide_urls, hours_text, num, source_label, st_i64};
-use super::html::{csrf_field, esc, icon, json_script, page};
+use super::html::{csrf_field, esc, icon, page, page_data};
 use super::{auth, html_page, jobs, json, redirect, Ctx, Shared};
 use crate::db;
 use crate::timeutil;
@@ -145,8 +145,8 @@ fn render(app: &Shared, ctx: &Ctx, headers: &HeaderMap, guides: &[db::Guide], op
             String::new()
         };
         let delete = if guides.len() > 1 {
-            let msg = serde_json::to_string(&format!("Delete the guide \"{}\"? Its guide files are removed too.", g.name)).unwrap_or_default();
-            format!(r#"<form method="post" onsubmit="return confirm({m})">{csrf}<input type="hidden" name="action" value="delete_guide"><input type="hidden" name="id" value="{id}"><button class="danger-text">Delete</button></form>"#, m = esc(&msg), id = g.id)
+            let msg = format!("Delete the guide \"{}\"? Its guide files are removed too.", g.name);
+            format!(r#"<form method="post" data-confirm="{m}">{csrf}<input type="hidden" name="action" value="delete_guide"><input type="hidden" name="id" value="{id}"><button class="danger-text">Delete</button></form>"#, m = esc(&msg), id = g.id)
         } else {
             String::new()
         };
@@ -177,13 +177,9 @@ fn render(app: &Shared, ctx: &Ctx, headers: &HeaderMap, guides: &[db::Guide], op
         ));
     }
     let base = format!("{}/guides/", super::base_url(headers));
-    let globals = format!(
-        "<script>window.EPG_GUIDE_BASE = {};window.EPG_OPEN_GUIDE = {};</script>",
-        json_script(&json!(base)),
-        json_script(&open.unwrap_or(serde_json::Value::Null)),
-    );
+    let globals = page_data(&json!({ "EPG_GUIDE_BASE": base, "EPG_OPEN_GUIDE": open.unwrap_or(serde_json::Value::Null) }));
     format!(
-        r#"<dialog class="g-dialog" id="g-dialog" aria-labelledby="g-title"><form method="post" class="guide-form" id="g-form" autocomplete="off"><div class="hero-head"><h2 id="g-title">Add a guide</h2><button type="button" class="ghost" data-close aria-label="Close">&times;</button></div>{csrf}<input type="hidden" name="action" value="save_guide"><input type="hidden" name="id" id="g-id" value="0"><label for="g-name">Name</label><input type="text" id="g-name" name="name" maxlength="60" required><p class="hint" id="g-addr">Its address is made from the name, e.g. guides/us-locals.xml.</p><span class="field-label">XMLTV source</span><div class="logo-tabs src-tabs" role="tablist" aria-label="Where the guide comes from"><button type="button" role="tab" class="on" aria-selected="true" data-src-tab="own">Source address</button><button type="button" role="tab" aria-selected="false" data-src-tab="public">Public guides</button></div><div class="src-pane" data-src-pane="own"><label for="g-src" class="sr-only">XMLTV source URL</label><div class="url-box"><input type="text" id="g-src" name="source_url" placeholder="https://example.com/guide.xml.gz" required><button type="button" class="secondary" id="g-test">Test source</button></div><p class="hint" id="g-test-out">Plain or gzipped XMLTV, or the path of an .xml or .gz file on the server.</p></div><div class="src-pane g-presets-box" data-src-pane="public" hidden><p class="hint" style="margin-top:0">Free guides from public sites. Choose a site, find your country or region, and click it: its address is filled in for you.</p><div class="tm-kind" id="g-prov" role="group" aria-label="Guide site"></div><input type="text" id="g-pfilter" placeholder="Filter, e.g. United States" autocomplete="off"><div class="g-plist" id="g-plist" role="listbox" aria-label="Public guides"></div><p class="hint" id="g-pmsg"></p></div><div class="row"><div><label for="g-days">Days to keep</label><input type="number" id="g-days" name="days" min="0" max="60" placeholder="all"><p class="hint">Empty or 0 keeps everything.</p></div><div><label for="g-hours">Rebuild every (hours)</label><input type="number" id="g-hours" name="refresh_hours" min="0.5" max="168" step="0.5" placeholder="{dh} (default)"><p class="hint">Empty uses the default.</p></div><div><label for="g-lc">Logo country</label><select id="g-lc" name="logo_country">{lc}</select><p class="hint">For channels without a country.</p></div></div><label class="check"><input type="checkbox" name="enabled" id="g-enabled" value="1" checked> Build this guide on the schedule</label><div class="form-actions"><button>Save guide</button><button type="button" class="ghost" data-close>Cancel</button></div></form></dialog><div class="guide-list" data-live-order>{cards}</div>{sig}{globals}<script src="assets/page-guides.js?v={v}"></script>"#,
+        r#"<dialog class="g-dialog" id="g-dialog" aria-labelledby="g-title"><form method="post" class="guide-form" id="g-form" autocomplete="off"><div class="hero-head"><h2 id="g-title">Add a guide</h2><button type="button" class="ghost" data-close aria-label="Close">&times;</button></div>{csrf}<input type="hidden" name="action" value="save_guide"><input type="hidden" name="id" id="g-id" value="0"><label for="g-name">Name</label><input type="text" id="g-name" name="name" maxlength="60" required><p class="hint" id="g-addr">Its address is made from the name, e.g. guides/us-locals.xml.</p><span class="field-label">XMLTV source</span><div class="logo-tabs src-tabs" role="tablist" aria-label="Where the guide comes from"><button type="button" role="tab" class="on" aria-selected="true" data-src-tab="own">Source address</button><button type="button" role="tab" aria-selected="false" data-src-tab="public">Public guides</button></div><div class="src-pane" data-src-pane="own"><label for="g-src" class="sr-only">XMLTV source URL</label><div class="url-box"><input type="text" id="g-src" name="source_url" placeholder="https://example.com/guide.xml.gz" required><button type="button" class="secondary" id="g-test">Test source</button></div><p class="hint" id="g-test-out">Plain or gzipped XMLTV, or a file in /data/sources.</p></div><div class="src-pane g-presets-box" data-src-pane="public" hidden><p class="hint mt0">Free guides from public sites. Choose a site, find your country or region, and click it: its address is filled in for you.</p><div class="tm-kind" id="g-prov" role="group" aria-label="Guide site"></div><input type="text" id="g-pfilter" placeholder="Filter, e.g. United States" autocomplete="off"><div class="g-plist" id="g-plist" role="listbox" aria-label="Public guides"></div><p class="hint" id="g-pmsg"></p></div><div class="row"><div><label for="g-days">Days to keep</label><input type="number" id="g-days" name="days" min="0" max="60" placeholder="all"><p class="hint">Empty or 0 keeps everything.</p></div><div><label for="g-hours">Rebuild every (hours)</label><input type="number" id="g-hours" name="refresh_hours" min="0.5" max="168" step="0.5" placeholder="{dh} (default)"><p class="hint">Empty uses the default.</p></div><div><label for="g-lc">Logo country</label><select id="g-lc" name="logo_country">{lc}</select><p class="hint">For channels without a country.</p></div></div><label class="check"><input type="checkbox" name="enabled" id="g-enabled" value="1" checked> Build this guide on the schedule</label><div class="form-actions"><button>Save guide</button><button type="button" class="ghost" data-close>Cancel</button></div></form></dialog><div class="guide-list" data-live-order>{cards}</div>{sig}{globals}<script src="assets/page-guides.js?v={v}"></script>"#,
         dh = hours_text(hours),
         lc = super::choices::logo_country_options("", Some("Default")),
         sig = super::common::live_sig(guides.iter().map(|g| (g.id, form_data(headers, g).to_string())).collect::<std::collections::BTreeSet<_>>()),
@@ -206,8 +202,8 @@ pub fn check_name(name: &str) -> Option<&'static str> {
     (!ok).then_some("Give the guide a name (up to 60 characters).")
 }
 
-/// A source address: http(s), or an XMLTV file on the server (not EPGArr's own files).
-pub fn check_source(src: &str) -> Option<&'static str> {
+/// A source address: http(s), or an XMLTV file in /data/sources.
+pub fn check_source(src: &str, data_dir: &std::path::Path, allow_lan: bool) -> Option<&'static str> {
     if src.is_empty() {
         return Some("The XMLTV source URL is required.");
     }
@@ -215,20 +211,22 @@ pub fn check_source(src: &str) -> Option<&'static str> {
         return Some("The XMLTV source URL is not valid.");
     }
     if src.starts_with('/') {
-        return crate::source::check_path(src);
+        return crate::source::check_path(src, data_dir);
     }
     match reqwest::Url::parse(src) {
-        Ok(u) if ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| !h.is_empty()) => None,
-        _ => Some("The source must be an http(s) URL or an absolute file path on the server."),
+        Ok(u) if ["http", "https"].contains(&u.scheme()) && u.host_str().is_some_and(|h| !h.is_empty()) => {
+            (!allow_lan && crate::source::names_private(&u)).then_some(crate::source::LAN)
+        }
+        _ => Some("The source must be an http(s) URL, or a file in /data/sources."),
     }
 }
 
-fn guide_input(f: &Posted) -> Result<GuideInput, Vec<String>> {
+fn guide_input(f: &Posted, data_dir: &std::path::Path, allow_lan: bool) -> Result<GuideInput, Vec<String>> {
     let mut e = Vec::new();
     let name = f.get("name").trim().to_string();
     e.extend(check_name(&name).map(String::from));
     let src = f.get("source_url").trim().to_string();
-    e.extend(check_source(&src).map(String::from));
+    e.extend(check_source(&src, data_dir, allow_lan).map(String::from));
     let days_s = f.get("days");
     let days = match days_s.trim() {
         "" => None,
@@ -290,6 +288,16 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
         app.flash(&ctx, "error", "The form expired. Please try again.");
         return redirect(&ctx, "guides");
     }
+    let allow_lan = super::common::settings(&app).get("allow_lan_sources").is_some_and(|v| v == "1");
+    // A name that leads to a private address is refused here already (and again when it is downloaded).
+    if action == "save_guide" && !allow_lan {
+        let src = f.get("source_url").trim().to_string();
+        if check_source(&src, &app.data_dir, false).is_none() && !src.starts_with('/') && crate::source::resolves_private(&src).await {
+            app.flash(&ctx, "error", crate::source::LAN);
+            let id = f.get("id").parse::<i64>().unwrap_or(0);
+            return redirect(&ctx, &if id == 0 { "guides?add=1".to_string() } else { format!("guides?edit={id}") });
+        }
+    }
     let conn = match app.db() {
         Ok(c) => c,
         Err(e) => {
@@ -322,7 +330,7 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
         }
         "test_source" => {
             let src = f.get("source_url").trim().to_string();
-            let res = if let Some(e) = check_source(&src) {
+            let res = if let Some(e) = check_source(&src, &app.data_dir, allow_lan) {
                 json!({ "error": e })
             } else if std::fs::write(app.data_dir.join("check-source.txt"), &src).is_err() {
                 json!({ "error": "The data folder is not writable." })
@@ -335,7 +343,7 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
             return json(&ctx, StatusCode::OK, res);
         }
         "save_guide" => {
-            let input = guide_input(&f);
+            let input = guide_input(&f, &app.data_dir, allow_lan);
             let is_new = id == 0;
             match (input, &g) {
                 (Err(errs), _) => {
@@ -441,12 +449,17 @@ mod tests {
 
     #[test]
     fn sources_are_checked() {
-        for ok in ["https://x.com/a.xml.gz", "http://user:pw@10.0.0.2:8080/xmltv.php?u=1", "/media/guide.xml", "/media/guide.xml.gz"] {
-            assert_eq!(check_source(ok), None, "{ok}");
+        let d = std::path::Path::new("/data");
+        for ok in ["https://x.com/a.xml.gz", "http://user:pw@8.8.8.8:8080/xmltv.php?u=1", "/data/sources/guide.xml", "/data/sources/us/guide.xml.gz"] {
+            assert_eq!(check_source(ok, d, false), None, "{ok}");
         }
         for bad in ["", "x", "ftp://x/a.xml", "javascript:alert(1)", "http://", "file:///etc/passwd", "/etc/passwd", "/data/users.json", "/data/guides/a.xml",
-                    "/media/../etc/x.xml", "/proc/self/environ.xml", "/dev/zero.gz", "https://x/a\nb"] {
-            assert!(check_source(bad).is_some(), "{bad}");
+                    "/data/sources/../users.xml", "/data/sources/a.json", "/data/sourcesx/a.xml", "/media/guide.xml", "https://x/a\nb"] {
+            assert!(check_source(bad, d, true).is_some(), "{bad}");
+        }
+        for lan in ["http://192.168.1.5/x.xml", "http://localhost:8080/x", "http://[::1]/x", "http://169.254.169.254/latest", "http://2130706433/"] {
+            assert_eq!(check_source(lan, d, false), Some(crate::source::LAN), "{lan}");
+            assert_eq!(check_source(lan, d, true), None, "{lan}");
         }
         assert!(check_name("a\u{0}b").is_some() && check_name(" ").is_some() && check_name("US Locals").is_none());
     }

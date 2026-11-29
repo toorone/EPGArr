@@ -63,6 +63,8 @@ pub struct Config {
     pub tmdb_concurrency: usize,
     /// Seconds of TMDB lookups per run (0 = no limit). The rest is looked up next run.
     pub tmdb_time_budget: u64,
+    /// Sources on the local network or this machine may be used (off unless turned on).
+    pub allow_lan_sources: bool,
     /// Keep looking up TMDB titles in the background (epg-loader enrich) until all are done.
     pub tmdb_background: bool,
     /// Hours between builds in watch mode.
@@ -101,6 +103,7 @@ impl Default for Config {
             tmdb_concurrency: 16,
             tmdb_time_budget: 120,
             tmdb_background: true,
+            allow_lan_sources: false,
             refresh_hours: 12.0,
             base_dir: PathBuf::from("."),
         }
@@ -162,6 +165,7 @@ impl Config {
                 Some(v) => v.parse().with_context(|| format!("tmdb_time_budget must be whole seconds, not {v:?}"))?,
                 None => d.tmdb_time_budget,
             },
+            allow_lan_sources: get("allow_lan_sources") == Some("1"),
             tmdb_background: match get("tmdb_background") {
                 Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"),
                 None => d.tmdb_background,

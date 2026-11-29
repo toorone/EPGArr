@@ -143,7 +143,7 @@ fn show_from(v: &Value, now: i64) -> Show {
     let poster = img
         .and_then(|i| i.get("original").or_else(|| i.get("medium")))
         .and_then(Value::as_str)
-        .filter(|u| u.starts_with("http"))
+        .filter(|u| crate::source::is_web_link(u))
         .map(String::from);
     let summary = v
         .get("summary")

@@ -119,7 +119,7 @@ fn pick_event(v: &Value, now: i64) -> Event {
         let url = ["strPoster", "strThumb", "strBanner"]
             .iter()
             .filter_map(|k| e.get(*k).and_then(Value::as_str))
-            .find(|u| u.starts_with("http"));
+            .find(|u| crate::source::is_web_link(u));
         let Some(url) = url else { continue };
         let date = e.get("dateEvent").and_then(Value::as_str).unwrap_or("").to_string();
         if best.as_ref().map_or(true, |(d, _)| date > *d) {

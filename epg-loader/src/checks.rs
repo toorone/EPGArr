@@ -52,7 +52,12 @@ pub async fn run(conn: &Connection, data_dir: &Path, _output_dir: Option<&Path>,
     let source = if src.is_empty() {
         result(false, "no XMLTV source URL saved yet")
     } else {
-        match source::fetch(&client, &src, data_dir).await {
+        let lan = get("allow_lan_sources") == "1";
+        let fetched = match source::client(lan, Duration::from_secs(15), Duration::from_secs(180)) {
+            Ok(c) => source::fetch(&c, &src, data_dir, lan).await,
+            Err(e) => Err(e),
+        };
+        match fetched {
             Err(e) => result(false, format!("{e:#}")),
             Ok(raw) => {
                 let size = raw.len();

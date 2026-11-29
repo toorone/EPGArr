@@ -133,6 +133,16 @@
   });
   if (TIMES) setInterval(function () { if (!document.hidden) refresh(); }, 60000);
 
+  // ---------- forms: "are you sure?" and choosing a file that is sent at once
+
+  document.addEventListener('submit', function (e) {
+    var q = (e.submitter && e.submitter.dataset.confirm) || e.target.dataset.confirm;
+    if (q && !confirm(q)) { e.preventDefault(); e.stopImmediatePropagation(); if (e.target.reset && e.target.id === 'bk-upload') e.target.reset(); }
+  }, true);
+  document.addEventListener('change', function (e) {
+    if (e.target.matches('input[data-autosubmit]') && e.target.files.length) e.target.form.requestSubmit();
+  });
+
   // ---------- messages
 
   function state(m) {

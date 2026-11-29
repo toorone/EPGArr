@@ -4,6 +4,30 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.11.0 — 2026-11-29: security hardening
+
+### Security
+- **Sources from the internet only.** Addresses in a private network, on this
+  server, or otherwise special, are refused, however they are written, also when
+  a name or a redirect leads there. New setting **Allow LAN sources** (Settings
+  › Advanced, off by default; a restored backup cannot turn it on).
+- **Files only from `/data/sources`** (`.xml` or `.gz`; links out of it do not
+  count).
+- **Only http(s) logo and poster links** from feeds (`<icon>`, `<image>`), TMDB,
+  TVmaze, TheSportsDB, logo lists and overrides are used or passed on; anything
+  else is dropped, also from what earlier builds stored.
+- **Strict Content-Security-Policy** on every page: no inline scripts, handlers
+  or styles any more, nothing loaded from elsewhere but pictures. Guide files
+  opened in a browser are sandboxed: before, a hostile feed could have run a
+  script there.
+
+### When you update
+- If a source is a device at home, turn on **Allow LAN sources**, or its builds
+  fail (the previous guide file stays).
+- If a guide reads a file on the server, move it to `./data/sources` and change
+  the guide's source to `/data/sources/<file>`.
+- Press Ctrl+F5 once if a page looks off.
+
 ## 0.10.0 — 2026-11-29: input and security check
 
 ### Changed

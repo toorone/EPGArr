@@ -187,6 +187,12 @@ const MIGRATIONS: &[&str] = &[
     r#"
     UPDATE settings SET value = '12' WHERE key = 'refresh_hours' AND value IN ('6', '6.0');
     "#,
+    // 4: only http(s) logo and poster links are used; drop others stored by earlier builds.
+    r#"
+    UPDATE guide_channels SET logo = NULL WHERE logo NOT LIKE 'http://_%' AND logo NOT LIKE 'https://_%';
+    UPDATE guide_programmes SET icon = NULL WHERE icon NOT LIKE 'http://_%' AND icon NOT LIKE 'https://_%';
+    UPDATE channel_overrides SET logo_url = '' WHERE logo_url NOT LIKE 'http://_%' AND logo_url NOT LIKE 'https://_%';
+    "#,
 ];
 
 pub fn open(data_dir: &Path) -> Result<Connection> {

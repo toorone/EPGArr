@@ -119,7 +119,7 @@
         $('g-lc').value = d.logo_country || '';
         $('g-enabled').checked = d.enabled !== false;
         $('g-test-out').className = 'hint';
-        $('g-test-out').textContent = 'Plain or gzipped XMLTV, or the path of an .xml or .gz file on the server.';
+        $('g-test-out').textContent = 'Plain or gzipped XMLTV, or a file in /data/sources.';
         addr();
         if (window.EPG_SRC_TAB) { window.EPG_SRC_TAB('own'); }
         if (dlg.showModal) { dlg.showModal(); } else { dlg.setAttribute('open', ''); }

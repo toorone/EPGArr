@@ -906,3 +906,10 @@ main.page-guide { padding-bottom: 1rem; }
 .pick-item.on { background: var(--accent-soft); }
 .pick-item.on::after { content: "\2713"; float: right; color: var(--accent); }
 .pick-list .hint { margin: 0.4rem 0.65rem; }
+
+/* Small spacings (no inline styles: the Content-Security-Policy allows none) */
+.mt0 { margin-top: 0; }
+p.mt06 { margin: 0.6rem 0 0; }
+p.mb06 { margin: 0 0 0.6rem; }
+p.mb08 { margin: 0 0 0.8rem; }
+#act-bar { width: 0; }

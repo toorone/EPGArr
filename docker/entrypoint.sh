@@ -11,8 +11,8 @@ case "$PUID$PGID" in
   *[!0-9]*|'') echo "PUID and PGID must be numbers (got PUID=$PUID PGID=$PGID)" >&2; exit 1 ;;
 esac
 
-mkdir -p "$DATA/guides" "$DATA/logos/custom" "$DATA/logs" "$DATA/backups"
-chown "$PUID:$PGID" "$DATA" "$DATA/guides" "$DATA/logos" "$DATA/logos/custom" "$DATA/logs" "$DATA/backups"
+mkdir -p "$DATA/guides" "$DATA/logos/custom" "$DATA/logs" "$DATA/backups" "$DATA/sources"
+chown "$PUID:$PGID" "$DATA" "$DATA/guides" "$DATA/logos" "$DATA/logos/custom" "$DATA/logs" "$DATA/backups" "$DATA/sources"
 
 # Create or upgrade the database before anything uses it.
 su-exec "$PUID:$PGID" epg-loader migrate

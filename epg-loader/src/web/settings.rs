@@ -229,7 +229,7 @@ fn backup_summary(app: &App, name: &str) -> String {
 
 /// A backup file can come from anyone: keep only what the pages themselves would
 /// have accepted. Returns how many entries were left out.
-fn clean_backup(d: &mut Value) -> usize {
+fn clean_backup(d: &mut Value, data_dir: &std::path::Path) -> usize {
     let mut dropped = 0;
     let mut keep = |list: &mut Value, ok: &dyn Fn(&Value) -> bool| {
         if let Some(a) = list.as_array_mut() {
@@ -249,7 +249,8 @@ fn clean_backup(d: &mut Value) -> usize {
     };
     keep(&mut d["tables"]["settings"], &|r| setting_ok(&text(&r["key"]), &text(&r["value"])));
     keep(&mut d["tables"]["guides"], &|r| {
-        super::guides::check_source(&text(&r["source_url"])).is_none()
+        // Private addresses are refused when the guide is built, unless allowed here.
+        super::guides::check_source(&text(&r["source_url"]), data_dir, true).is_none()
             && super::guides::check_name(&text(&r["name"])).is_none()
             && !text(&r["slug"]).is_empty()
             && r["id"].as_i64().is_some_and(|i| i > 0)
@@ -300,7 +301,9 @@ fn backup_restore(app: &App, gz: &[u8]) -> String {
         return "That is not an EPGArr backup.".into();
     };
     let mut d = d;
-    let dropped = clean_backup(&mut d);
+    let dropped = clean_backup(&mut d, &app.data_dir);
+    // A backup cannot turn this on: it stays as it is here.
+    let lan = settings(app).get("allow_lan_sources").cloned().unwrap_or_default();
     if let Err(e) = backup_create(app, "before-restore") {
         return format!("Not restored: the current state could not be backed up first ({e})");
     }
@@ -331,6 +334,7 @@ fn backup_restore(app: &App, gz: &[u8]) -> String {
             }
         }
         // File names always come from the guide's name, never from the backup.
+        tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('allow_lan_sources', ?1)", [if lan == "1" { "1" } else { "0" }])?;
         tx.execute("UPDATE guides SET output_slug = NULL", [])?;
         crate::db::sync_slugs(&tx)?;
         tx.commit()?;
@@ -446,9 +450,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
             let actions = if is_me {
                 String::new()
             } else {
-                let confirm = esc(&serde_json::to_string(&format!("Delete the user {}?", u.username)).unwrap_or_default());
+                let confirm = esc(&format!("Delete the user {}?", u.username));
                 format!(
-                    r#"<button class="ghost" form="user-role" name="username" value="{name}" title="{rt}">{rl}</button><button class="ghost" form="user-toggle" name="username" value="{name}">{t}</button><button class="ghost danger-text" form="user-delete" name="username" value="{name}" onclick="return confirm({confirm})">Delete</button>"#,
+                    r#"<button class="ghost" form="user-role" name="username" value="{name}" title="{rt}">{rl}</button><button class="ghost" form="user-toggle" name="username" value="{name}">{t}</button><button class="ghost danger-text" form="user-delete" name="username" value="{name}" data-confirm="{confirm}">Delete</button>"#,
                     t = if u.disabled { "Enable" } else { "Disable" },
                     rl = if u.role == "admin" { "Make viewer" } else { "Make admin" },
                     rt = if u.role == "admin" { "Viewers only see the TV Guide and cannot change anything" } else { "Admins can change everything" },
@@ -501,9 +505,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <form method="post" id="user-toggle">{csrf}<input type="hidden" name="action" value="toggle_user"></form>
 <form method="post" id="user-delete">{csrf}<input type="hidden" name="action" value="delete_user"></form>
 <form method="post" id="bk-create">{csrf}<input type="hidden" name="action" value="backup_create"></form>
-<form method="post" id="bk-restore" onsubmit="return confirm('Restore this backup? Your current settings, guides, users and custom logos are backed up first, then replaced.')">{csrf}<input type="hidden" name="action" value="backup_restore"></form>
-<form method="post" id="bk-delete" onsubmit="return confirm('Delete this backup?')">{csrf}<input type="hidden" name="action" value="backup_delete"></form>
-<form method="post" id="bk-upload" enctype="multipart/form-data" onsubmit="return confirm('Restore from this file? Your current state is backed up first.')">{csrf}<input type="hidden" name="action" value="backup_upload"></form>
+<form method="post" id="bk-restore" data-confirm="Restore this backup? Your current settings, guides, users and custom logos are backed up first, then replaced.">{csrf}<input type="hidden" name="action" value="backup_restore"></form>
+<form method="post" id="bk-delete" data-confirm="Delete this backup?">{csrf}<input type="hidden" name="action" value="backup_delete"></form>
+<form method="post" id="bk-upload" enctype="multipart/form-data" data-confirm="Restore from this file? Your current state is backed up first.">{csrf}<input type="hidden" name="action" value="backup_upload"></form>
 <form method="post" autocomplete="off" id="settings-form" class="set-layout">{csrf}<input type="hidden" name="action" value="save_settings">
 {tabs_nav}
 <div class="set-panels">
@@ -525,7 +529,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <p class="hint">Leave empty to use the free key; enter your own for higher limits.</p>
 </section>
 <section class="card set-panel" id="logos"><h2>Channel logos</h2>
-<p class="hint" style="margin-top:0">Logos already in your source are always kept.</p>
+<p class="hint mt0">Logos already in your source are always kept.</p>
 <label class="check"><input type="checkbox" name="logo_source" value="1"{c_logo}> Fill in missing logos from tv-logos, then iptv-org</label>
 <label for="logo_country">Default logo country</label>
 <select id="logo_country" name="logo_country">{logo_country}</select>
@@ -550,9 +554,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <button form="user-add">Add user</button>
 </section>
 <section class="card set-panel" id="backups"><h2>Backups</h2>
-<p class="hint" style="margin-top:0">Settings, guides, channel overrides, your TMDB matches, users and custom logos. One is made every day automatically and before every restore; the newest {keep} are kept in the data folder.</p>
-<div class="form-actions" style="margin-top:0"><button form="bk-create">Back up now</button>
-<label class="button secondary bk-upload">Restore from a file…<input form="bk-upload" type="file" name="file" accept=".gz,application/gzip" onchange="if (this.files.length) this.form.requestSubmit()"></label></div>
+<p class="hint mt0">Settings, guides, channel overrides, your TMDB matches, users and custom logos. One is made every day automatically and before every restore; the newest {keep} are kept in the data folder.</p>
+<div class="form-actions mt0"><button form="bk-create">Back up now</button>
+<label class="button secondary bk-upload">Restore from a file…<input form="bk-upload" type="file" name="file" accept=".gz,application/gzip" data-autosubmit></label></div>
 <div data-live="backups">{bk_table}</div>
 </section>
 <section class="card set-panel" id="advanced"><h2>Advanced</h2>
@@ -562,6 +566,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <label class="check"><input type="checkbox" name="update_check" value="1"{c_update}> Check GitHub for new versions</label>
 <p class="hint">Every 6 hours. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>
 <details class="adv-checks" id="adv-checks"{open}><summary>System checks · <span class="{bad_cls}" data-live="chk-n">{bad_text}</span></summary><ul class="adv-check-list" data-live="chk">{check_items}</ul></details>
+<h3 class="adv-h">Sources</h3>
+<label class="check"><input type="checkbox" name="allow_lan_sources" value="1"{c_lan}> Allow LAN sources</label>
+<p class="hint">Off: guides are only downloaded from the internet, and addresses in your network or on this server are refused, also after a redirect. Turn it on if a source is a device at home. Guide files on the server go in /data/sources.</p>
 <h3 class="adv-h">Folders in the container</h3>
 <dl><dt>Data volume</dt><dd><code>{data_dir}</code></dd><dt>Guide files</dt><dd><code>{guide_dir}</code></dd><dt>Program</dt><dd><code>{program}</code></dd></dl>
 </section>
@@ -581,6 +588,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         c_sports = checked(on("sportsdb", "1", "0")),
         sportsdb_key = esc(&v("sportsdb_key", "")),
         c_logo = checked(on("logo_source", "iptv-org", "off")),
+        c_lan = checked(v("allow_lan_sources", "0") == "1"),
         c_update = checked(on("update_check", "1", "0")),
         logo_country = choices::logo_country_options(&v("logo_country", "us"), None),
         refresh_hours = esc(&v("refresh_hours", "12")),
@@ -670,7 +678,7 @@ fn save_settings(app: &Shared, ctx: &Ctx, f: &Posted) -> Response {
     }
     kv.push(("refresh_hours", hours.map_or("12".into(), |h| h.to_string())));
     kv.push(("logo_source", if f.has("logo_source") { "iptv-org" } else { "off" }.into()));
-    for k in ["tmdb_background", "imdb_ratings", "tvmaze", "sportsdb", "update_check"] {
+    for k in ["tmdb_background", "imdb_ratings", "tvmaze", "sportsdb", "update_check", "allow_lan_sources"] {
         kv.push((k, if f.has(k) { "1" } else { "0" }.into()));
     }
     let sk = f.get("sportsdb_key").trim().to_string();
@@ -911,7 +919,7 @@ mod tests {
     fn a_tampered_backup_is_cleaned() {
         let hash = format!("$2b$10${}", "a".repeat(53));
         let mut d = json!({"format": 1, "tables": {
-            "settings": [{"key": "language", "value": "fr-FR"}, {"key": "language", "value": "<b>"}, {"key": "tv_logos_raw_url", "value": "http://evil"},
+            "settings": [{"key": "language", "value": "fr-FR"}, {"key": "language", "value": "<b>"}, {"key": "tv_logos_raw_url", "value": "http://evil"}, {"key": "allow_lan_sources", "value": "1"},
                          {"key": "refresh_hours", "value": "0.0001"}],
             "guides": [{"id": 1, "name": "Ok", "slug": "../../etc/x", "source_url": "https://x/a.xml", "days": null},
                        {"id": 2, "name": "Bad", "slug": "b", "source_url": "/data/users.json"},
@@ -919,7 +927,7 @@ mod tests {
             "channel_overrides": [{"channel_id": "A.us", "logo_url": "https://x/l.png", "group_name": ""}, {"channel_id": "B.us", "logo_url": "javascript:x", "group_name": ""}],
             "tmdb_manual": [{"media_type": "movie", "tmdb_id": 5, "poster_path": "/a.jpg"}, {"media_type": "x", "tmdb_id": 5}]},
             "users": [{"username": "rob", "role": "admin", "hash": hash}, {"username": "x", "role": "root", "hash": "plain"}]});
-        assert_eq!(clean_backup(&mut d), 8);
+        assert_eq!(clean_backup(&mut d, std::path::Path::new("/data")), 9);
         assert_eq!(d["tables"]["settings"].as_array().unwrap().len(), 1);
         assert_eq!(d["tables"]["guides"][0]["name"], "Ok");
         assert_eq!(d["users"].as_array().unwrap().len(), 1);

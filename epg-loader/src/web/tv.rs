@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use super::html::{esc, icon, json_script, page};
+use super::html::{esc, icon, page, page_data};
 use super::{auth, html_page, json, Ctx, Shared};
 use crate::db;
 use crate::timeutil;
@@ -96,12 +96,11 @@ fn page_html(ctx: &Ctx, headers: &HeaderMap, guides: &[db::Guide], sel: Option<&
         ic = icon("search"),
         x = icon("x"),
     );
-    let globals = format!(
-        "<script>window.EPG_GUIDE = {};window.EPG_GUIDES = {};window.EPG_ADMIN = {};</script>",
-        json_script(&json!(sel.map(|g| g.slug.clone()).unwrap_or_default())),
-        json_script(&json!(guides.iter().map(|g| g.slug.clone()).collect::<Vec<_>>())),
-        ctx.admin,
-    ) + &super::common::live_sig((guides.iter().map(|g| (&g.slug, &g.name, g.enabled)).collect::<Vec<_>>(), sel.map(|g| &g.slug), empty, ctx.admin));
+    let globals = page_data(&json!({
+        "EPG_GUIDE": sel.map(|g| g.slug.clone()).unwrap_or_default(),
+        "EPG_GUIDES": guides.iter().map(|g| g.slug.clone()).collect::<Vec<_>>(),
+        "EPG_ADMIN": ctx.admin,
+    })) + &super::common::live_sig((guides.iter().map(|g| (&g.slug, &g.name, g.enabled)).collect::<Vec<_>>(), sel.map(|g| &g.slug), empty, ctx.admin));
     let v = env!("CARGO_PKG_VERSION");
     let (tools, body) = if !empty.is_empty() {
         (
