@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::common::{ago, default_hours, guide_status, guide_urls, live_sig, num, st_i64, when};
 use super::html::{csrf_field, esc, icon, page};
-use super::{auth, html_page, jobs, Shared};
+use super::{auth, html_page, Shared};
 use crate::db;
 use crate::timeutil;
 
@@ -71,7 +71,7 @@ fn get_started(app: &Shared, ctx: &super::Ctx, guides: &[db::Guide]) -> String {
         )
     };
     format!(
-        r#"<div class="card start-card"><h2>{icon}Get started</h2><p class="muted">EPGArr turns your XMLTV source into a guide your media server can use. Three steps:</p><ol class="start-steps">{guide_step}{key_step}<li><strong>Build it and add it to your media server</strong><p class="muted">Press <em>Build now</em>; the first build takes a few minutes. Then copy the guide's address from the Dashboard into Emby, Plex or Jellyfin as an XMLTV guide source. It is rebuilt every {h} hours after that.</p></li></ol></div>"#,
+        r#"<div class="card start-card"><h2>{icon}Get started</h2><p class="muted">EPGArr turns your XMLTV source into a guide your media server can use. Three steps:</p><ol class="start-steps">{guide_step}{key_step}<li><strong>Build it and add it to your media server</strong><p class="muted">Press <em>Build now</em> in <a href="guides">Settings › Guides</a>; the first build takes a few minutes. Then copy the guide's address from the Dashboard into Emby, Plex or Jellyfin as an XMLTV guide source. It is rebuilt every {h} hours after that.</p></li></ol></div>"#,
         icon = icon("check"),
         h = super::common::hours_text(default_hours(app)),
     )
@@ -109,11 +109,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         if set("tmdb_api_key") || set("setup_done") { String::new() } else { get_started(&app, &ctx, &guides) }
     };
     let cov = coverage(&app, &conn);
-    let building = jobs::build_running(&app);
     let now_building = super::common::building_now(&app);
     let hours = default_hours(&app);
     let show_all = q.contains_key("history");
-    let csrf = csrf_field(&ctx);
 
     // Logo sources for the Logos tile's tooltip.
     let mut src: HashMap<String, i64> = HashMap::new();
@@ -153,7 +151,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         let next = if built > 0 && g.enabled { (timeutil::now_unix().max(built + (h * 3600.0).round() as i64) + 899) / 900 * 900 } else { 0 };
         let uid = format!("url-{}", g.slug);
         rows.push_str(&format!(
-            r#"<div class="guide-row{off}" data-id="{id}"><div class="gr-name"><strong>{name}</strong><span class="pill pill-{pill}" data-live="gp-{id}">{label}</span></div><div class="gr-facts muted" data-live="gf-{id}"><span>Updated {upd}</span><span>Next {nxt}</span><span>{ch} channels</span></div><div class="url-box gr-url"><span class="url-fmt" role="group" aria-label="File format"><button type="button" class="on" data-for="{uid}" data-url="{url}">XML</button><button type="button" data-for="{uid}" data-url="{gz}">GZ</button></span><input type="text" id="{uid}" value="{url}" readonly aria-label="{name} guide address"><button type="button" class="copy" data-for="{uid}">{copy}<span>Copy</span></button></div><form method="post" action="guides" class="inline gr-build">{csrf}<input type="hidden" name="action" value="build_guide"><input type="hidden" name="back" value="index"><input type="hidden" name="id" value="{id}"><button class="secondary" data-live="gb-{id}"{dis}>Build now</button></form></div>"#,
+            r#"<div class="guide-row{off}" data-id="{id}"><div class="gr-name"><strong>{name}</strong><span class="pill pill-{pill}" data-live="gp-{id}">{label}</span></div><div class="gr-facts muted" data-live="gf-{id}"><span>Updated {upd}</span><span>Next {nxt}</span><span>{ch} channels</span></div><div class="url-box gr-url"><span class="url-fmt" role="group" aria-label="File format"><button type="button" class="on" data-for="{uid}" data-url="{url}">XML</button><button type="button" data-for="{uid}" data-url="{gz}">GZ</button></span><input type="text" id="{uid}" value="{url}" readonly aria-label="{name} guide address"><button type="button" class="copy" data-for="{uid}">{copy}<span>Copy</span></button></div></div>"#,
             off = if g.enabled { "" } else { " is-off" },
             name = esc(&g.name),
             upd = esc(&ago(built)),
@@ -164,7 +162,6 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
             gz = esc(&gz),
             copy = icon("copy"),
             id = g.id,
-            dis = if building || !g.enabled { " disabled" } else { "" },
         ));
     }
 

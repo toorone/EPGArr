@@ -299,7 +299,6 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
     let g = guides.iter().find(|g| g.id == id).cloned();
     let back = match f.get("back").as_str() {
         "activity" => "activity",
-        "index" => "./",
         _ => "guides",
     };
     match action.as_str() {
