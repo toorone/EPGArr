@@ -71,7 +71,7 @@ jobs:
           out=$(docker run -d --name epgtest -p 8080:80 -e PUID=1234 -e PGID=1234 -v "$PWD/data:/data" epgarr:test 2>&1) || fail "docker run failed: $out | images: $(docker images --format '{{.Repository}}:{{.Tag}}' | tr -s '[:space:]' ' ')"
           for i in $(seq 1 30); do curl -fsS -o /dev/null http://127.0.0.1:8080/ && break; sleep 1; done
           curl -fsS http://127.0.0.1:8080/ | grep -q "Create your account" || fail "the first page did not show Create your account"
-          csp=$(curl -fsS -D - -o /dev/null http://127.0.0.1:8080/ | tr -d '' | grep -i '^content-security-policy:')
+          csp=$(curl -fsS -D - -o /dev/null http://127.0.0.1:8080/ | grep -i '^content-security-policy:' || true)
           case "$csp" in *unsafe*|'') fail "no strict Content-Security-Policy: $csp" ;; esac
           test "$(stat -c %u data/sources)" = "1234" || fail "data/sources is missing or owned by someone else"
           sleep 2
