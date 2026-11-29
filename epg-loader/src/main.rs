@@ -430,6 +430,7 @@ async fn main() -> ExitCode {
                 assets: cli.assets.clone(),
                 sessions: std::sync::Mutex::new(web::load_sessions(&data_dir)),
                 jobs: web::jobs::Jobs::default(),
+                live: Default::default(),
             });
             match web::serve(app, &cli.listen).await {
                 Ok(()) => ExitCode::SUCCESS,
@@ -715,6 +716,12 @@ fn acquire_lock(dir: &Path) -> Result<Option<File>> {
     acquire_named_lock(dir, "build.lock")
 }
 
+/// Is someone holding <dir>/<name>? Only looks: the file is not changed.
+fn lock_is_held(dir: &Path, name: &str) -> bool {
+    let Ok(f) = OpenOptions::new().read(true).write(true).open(dir.join(name)) else { return false };
+    matches!(f.try_lock_shared(), Err(TryLockError::WouldBlock))
+}
+
 /// An exclusive advisory lock on <dir>/<name> holding our PID (build.lock, enrich.lock).
 fn acquire_named_lock(dir: &Path, name: &str) -> Result<Option<File>> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -726,10 +733,18 @@ fn acquire_named_lock(dir: &Path, name: &str) -> Result<Option<File>> {
         .truncate(false)
         .open(&path)
         .with_context(|| format!("opening {}", path.display()))?;
-    match f.try_lock() {
-        Ok(()) => {}
-        Err(TryLockError::WouldBlock) => return Ok(None),
-        Err(TryLockError::Error(e)) => return Err(e).with_context(|| format!("locking {}", path.display())),
+    // A page that looks at the lock (lock_is_held) holds it for an instant: try a few times.
+    let mut tries = 0;
+    loop {
+        match f.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if tries < 5 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(e)) => return Err(e).with_context(|| format!("locking {}", path.display())),
+        }
     }
     f.set_len(0).ok();
     write!(f, "{}", std::process::id()).ok();

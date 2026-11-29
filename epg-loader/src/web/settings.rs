@@ -454,7 +454,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <p class="hint">Default for every guide; a guide can set its own on the <a href="guides">Guides</a> page.</p>
 </section>
 <section class="card set-panel" id="users"><h2>Users</h2>
-<table class="compact users-table"><thead><tr><th>Username</th><th>Role</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>{user_rows}</tbody></table>
+<table class="compact users-table"><thead><tr><th>Username</th><th>Role</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody data-live="users">{user_rows}</tbody></table>
 <div class="user-pw" id="user-pw" hidden><h3 class="adv-h">Change password for <span id="user-pw-name"></span></h3>
 <input form="user-setpw" type="hidden" name="username" id="user-pw-user">
 <div class="row"><div><label for="upw1">New password</label><input form="user-setpw" type="password" id="upw1" name="new_password" autocomplete="new-password" minlength="8"><p class="hint">At least 8 characters.</p></div>
@@ -470,7 +470,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <p class="hint" style="margin-top:0">Settings, guides, channel overrides, your TMDB matches, users and custom logos. One is made every day automatically and before every restore; the newest {keep} are kept in the data folder.</p>
 <div class="form-actions" style="margin-top:0"><button form="bk-create">Back up now</button>
 <label class="button secondary bk-upload">Restore from a file…<input form="bk-upload" type="file" name="file" accept=".gz,application/gzip" onchange="if (this.files.length) this.form.requestSubmit()"></label></div>
-{bk_table}
+<div data-live="backups">{bk_table}</div>
 </section>
 <section class="card set-panel" id="advanced"><h2>Advanced</h2>
 <h3 class="adv-h">Program</h3>
@@ -478,15 +478,17 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <p class="hint">To update: docker compose pull, then docker compose up -d. Your data in /data stays.</p>
 <label class="check"><input type="checkbox" name="update_check" value="1"{c_update}> Check GitHub for new versions</label>
 <p class="hint">Every 6 hours. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>
-<details class="adv-checks" id="adv-checks"{open}><summary>System checks · <span class="{bad_cls}">{bad_text}</span></summary><ul class="adv-check-list">{check_items}</ul></details>
+<details class="adv-checks" id="adv-checks"{open}><summary>System checks · <span class="{bad_cls}" data-live="chk-n">{bad_text}</span></summary><ul class="adv-check-list" data-live="chk">{check_items}</ul></details>
 <h3 class="adv-h">Folders in the container</h3>
 <dl><dt>Data volume</dt><dd><code>{data_dir}</code></dd><dt>Guide files</dt><dd><code>{guide_dir}</code></dd><dt>Program</dt><dd><code>{program}</code></dd></dl>
 </section>
 </div>
 <div class="save-bar" id="save-bar" hidden><span>You have unsaved changes.</span><button type="button" class="ghost" id="discard">Discard</button><button type="submit">Save settings</button></div>
 </form>
-<script src="assets/page-settings.js?v={version}"></script>"##,
+{sig}<script src="assets/page-settings.js?v={version}"></script>"##,
         tabs_nav = tabs_nav(false),
+        // Other settings were saved elsewhere: show those.
+        sig = super::common::live_sig(s.iter().filter(|(k, _)| k.as_str() != "settings_saved_at").collect::<std::collections::BTreeMap<_, _>>()),
         key_ph = esc(&key_ph),
         language = esc(&v("language", "en-US")),
         rating_country = esc(&v("rating_country", "US")),

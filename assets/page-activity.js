@@ -40,7 +40,9 @@
         $('c-skipped').textContent = nf.format(d.skipped);
 
         var box = $('act-recent');
-        if (d.recent.length) {
+        var sig = JSON.stringify(d.recent);
+        if (d.recent.length && box.dataset.sig !== sig) {
+          box.dataset.sig = sig;
           box.textContent = '';
           d.recent.forEach(function (r) {
             var el = document.createElement('div');
@@ -62,7 +64,7 @@
 
         var log = $('act-log');
         var atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
-        log.textContent = d.log || 'No log yet.';
+        if (log.textContent !== (d.log || 'No log yet.')) log.textContent = d.log || 'No log yet.';
         if (atEnd) log.scrollTop = log.scrollHeight;
 
         var busy = d.build_running || d.job !== '';
@@ -73,14 +75,11 @@
       }
       render(data);
       $('act-log').scrollTop = $('act-log').scrollHeight;
-      function poll() {
-        if (document.hidden) { setTimeout(poll, 2500); return; }
-        fetch('activity?json=1', { credentials: 'same-origin', cache: 'no-store' })
-          .then(function (r) { if (r.status === 401) { location.reload(); throw new Error('login'); } return r.json(); })
-          .then(function (d) { render(d); })
-          .catch(function () {})
-          .then(function () { setTimeout(poll, 2500); });
-      }
-      setTimeout(poll, 2500);
+      // live.js passes on what the server sends; "updated x ago" counts up in between.
+      var got = Date.now();
+      window.addEventListener('epg-activity', function (e) { data = e.detail; got = Date.now(); render(data); });
+      setInterval(function () {
+        if (!document.hidden) $('act-updated').textContent = ago(data.updated, data.now + Math.round((Date.now() - got) / 1000));
+      }, 5000);
     })();
     

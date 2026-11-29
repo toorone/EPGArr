@@ -63,11 +63,7 @@ pub fn resume(app: &Shared) {
 
 /// Is `<data dir>/<name>` locked by a running build or lookup (in this or another process)?
 pub fn lock_held(dir: &Path, name: &str) -> bool {
-    match crate::acquire_named_lock(dir, name) {
-        Ok(Some(_free)) => false,
-        Ok(None) => true,
-        Err(_) => false,
-    }
+    crate::lock_is_held(dir, name)
 }
 
 pub fn build_running(app: &App) -> bool {

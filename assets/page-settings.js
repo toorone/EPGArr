@@ -26,14 +26,13 @@
       form.addEventListener('submit', function () { bar.hidden = true; });
 
       // Users: "Change password" opens the small form for that user.
-      document.querySelectorAll('[data-pw]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var box = document.getElementById('user-pw');
-          document.getElementById('user-pw-name').textContent = b.dataset.pw;
-          document.getElementById('user-pw-user').value = b.dataset.pw;
-          box.hidden = false;
-          document.getElementById('upw1').focus();
-        });
+      document.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-pw]');
+        if (!b) return;
+        document.getElementById('user-pw-name').textContent = b.dataset.pw;
+        document.getElementById('user-pw-user').value = b.dataset.pw;
+        document.getElementById('user-pw').hidden = false;
+        document.getElementById('upw1').focus();
       });
       document.getElementById('user-pw-cancel').addEventListener('click', function () { document.getElementById('user-pw').hidden = true; });
 

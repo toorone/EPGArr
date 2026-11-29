@@ -7,7 +7,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 use std::collections::HashMap;
 
-use super::common::{ago, default_hours, guide_status, guide_urls, num, st_i64, when};
+use super::common::{ago, default_hours, guide_status, guide_urls, live_sig, num, st_i64, when};
 use super::html::{csrf_field, esc, icon, page};
 use super::{auth, html_page, jobs, Shared};
 use crate::db;
@@ -97,7 +97,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
     };
     let guides = db::guides(&conn).unwrap_or_default();
     if guides.is_empty() {
-        return html_page(&ctx, page(&ctx, "dashboard", "Dashboard", "", &get_started(&app, &ctx, &guides)));
+        return html_page(&ctx, page(&ctx, "dashboard", "Dashboard", "", &format!("{}{}", get_started(&app, &ctx, &guides), live_sig("setup"))));
     }
     // A guide was added but the key step is still open: keep the steps above the Dashboard.
     let setup = {
@@ -129,7 +129,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 
     let on = guides.iter().filter(|g| g.enabled).count() as i64;
     let tiles = format!(
-        r#"<section class="tiles tiles-5"><div class="tile"><div class="label">Guides</div><div class="value">{g}</div><div class="note">{on} on</div></div><div class="tile"><div class="label">Channels</div><div class="value">{c}</div><div class="note">across all guides</div></div><div class="tile"><div class="label">Programmes</div><div class="value">{p}</div><div class="note">across all guides</div></div><div class="tile" title="{at}"><div class="label">Artwork</div><div class="value">{ap}</div><div class="note">programmes with a poster</div></div><div class="tile" title="{lt}"><div class="label">Logos</div><div class="value">{lp}</div><div class="note">channels with a logo</div></div></section>"#,
+        r#"<section class="tiles tiles-5" data-live="tiles"><div class="tile"><div class="label">Guides</div><div class="value">{g}</div><div class="note">{on} on</div></div><div class="tile"><div class="label">Channels</div><div class="value">{c}</div><div class="note">across all guides</div></div><div class="tile"><div class="label">Programmes</div><div class="value">{p}</div><div class="note">across all guides</div></div><div class="tile" title="{at}"><div class="label">Artwork</div><div class="value">{ap}</div><div class="note">programmes with a poster</div></div><div class="tile" title="{lt}"><div class="label">Logos</div><div class="value">{lp}</div><div class="note">channels with a logo</div></div></section>"#,
         g = num(guides.len() as i64),
         on = num(on),
         c = num(cov.chans),
@@ -161,7 +161,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         let next = if built > 0 && g.enabled { (timeutil::now_unix().max(built + (h * 3600.0).round() as i64) + 899) / 900 * 900 } else { 0 };
         let uid = format!("url-{}", g.slug);
         rows.push_str(&format!(
-            r#"<div class="guide-row{off}"><div class="gr-name"><strong>{name}</strong><span class="pill pill-{pill}">{label}</span></div><div class="gr-facts muted"><span>Updated {upd}</span><span>Next {nxt}</span><span>{ch} channels</span></div><div class="url-box gr-url"><span class="url-fmt" role="group" aria-label="File format"><button type="button" class="on" data-for="{uid}" data-url="{url}">XML</button><button type="button" data-for="{uid}" data-url="{gz}">GZ</button></span><input type="text" id="{uid}" value="{url}" readonly aria-label="{name} guide address"><button type="button" class="copy" data-for="{uid}">{copy}<span>Copy</span></button></div><form method="post" action="guides" class="inline gr-build">{csrf}<input type="hidden" name="action" value="build_guide"><input type="hidden" name="back" value="index"><input type="hidden" name="id" value="{id}"><button class="secondary"{dis}>Build now</button></form></div>"#,
+            r#"<div class="guide-row{off}" data-id="{id}"><div class="gr-name"><strong>{name}</strong><span class="pill pill-{pill}" data-live="gp-{id}">{label}</span></div><div class="gr-facts muted" data-live="gf-{id}"><span>Updated {upd}</span><span>Next {nxt}</span><span>{ch} channels</span></div><div class="url-box gr-url"><span class="url-fmt" role="group" aria-label="File format"><button type="button" class="on" data-for="{uid}" data-url="{url}">XML</button><button type="button" data-for="{uid}" data-url="{gz}">GZ</button></span><input type="text" id="{uid}" value="{url}" readonly aria-label="{name} guide address"><button type="button" class="copy" data-for="{uid}">{copy}<span>Copy</span></button></div><form method="post" action="guides" class="inline gr-build">{csrf}<input type="hidden" name="action" value="build_guide"><input type="hidden" name="back" value="index"><input type="hidden" name="id" value="{id}"><button class="secondary" data-live="gb-{id}"{dis}>Build now</button></form></div>"#,
             off = if g.enabled { "" } else { " is-off" },
             name = esc(&g.name),
             upd = esc(&ago(built)),
@@ -178,9 +178,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 
     let history = history_card(&conn, &guides, show_all);
     let body = format!(
-        r#"{setup}{tiles}<div class="card"><div class="hero-head"><h2>{list}Your guides</h2><a href="guides">Manage guides</a></div><p class="hint" style="margin:0 0 0.8rem">Add a guide's address as an XMLTV guide source in your media server (Emby, Plex, Jellyfin or any XMLTV client).</p><div class="guide-rows">{rows}</div></div>{history}<script>window.EPG_BUSY = {busy};</script><script src="assets/page-dashboard.js?v={v}"></script>"#,
+        r#"{setup}{tiles}<div class="card"><div class="hero-head"><h2>{list}Your guides</h2><a href="guides">Manage guides</a></div><p class="hint" style="margin:0 0 0.8rem">Add a guide's address as an XMLTV guide source in your media server (Emby, Plex, Jellyfin or any XMLTV client).</p><div class="guide-rows" data-live-order>{rows}</div></div>{history}{sig}<script src="assets/page-dashboard.js?v={v}"></script>"#,
         list = icon("list"),
-        busy = building || app.jobs.running().is_some(),
+        sig = live_sig((guides.iter().map(|g| (g.id, &g.name, &g.slug, g.enabled)).collect::<std::collections::BTreeSet<_>>(), !setup.is_empty())),
         v = env!("CARGO_PKG_VERSION"),
     );
     html_page(&ctx, page(&ctx, "dashboard", "Dashboard", "", &body))
@@ -309,7 +309,7 @@ fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> Stri
         )
     };
     format!(
-        r#"<div class="card" id="history"><div class="hero-head"><h2>{ic}{title}</h2>{link}</div>{table}</div>"#,
+        r#"<div class="card" id="history" data-live="history"><div class="hero-head"><h2>{ic}{title}</h2>{link}</div>{table}</div>"#,
         ic = icon("history"),
         title = if show_all { "Build history" } else { "Recent builds" },
     )

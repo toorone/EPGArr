@@ -89,6 +89,15 @@ pub fn guide_status(app: &App, g: &db::Guide) -> serde_json::Value {
         .unwrap_or_else(|| serde_json::json!({}))
 }
 
+/// A short fingerprint of what a page is built from; when it changes the open
+/// page reloads (live.js) instead of only swapping numbers.
+pub fn live_sig(parts: impl std::hash::Hash) -> String {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    parts.hash(&mut h);
+    format!(r#"<i id="live-sig" hidden data-sig="{:016x}"></i>"#, h.finish())
+}
+
 pub fn st_i64(v: &serde_json::Value, k: &str) -> i64 {
     v.get(k).and_then(|x| x.as_i64()).unwrap_or(0)
 }

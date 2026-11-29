@@ -98,7 +98,7 @@ pub fn page(ctx: &Ctx, active: &str, title: &str, tools: &str, body: &str) -> St
             role = if ctx.admin { "Admin" } else { "Viewer" },
             out = icon("logout"),
             csrf = csrf_field(ctx),
-            version = version_line(),
+            version = format!(r#"{}<span class="nav-live" id="nav-live" title="Connecting to EPGArr"><i></i><span>Live</span></span>"#, version_line()),
         )
     } else {
         String::new()
@@ -127,7 +127,7 @@ pub fn page(ctx: &Ctx, active: &str, title: &str, tools: &str, body: &str) -> St
         },
         wide = if active == "guide" { " wide" } else { "" },
         fl = flashes(&ctx.flashes),
-        busy = if ctx.admin { BUSY_SCRIPT } else { "" },
+        busy = if ctx.user.is_some() { format!(r#"<script src="assets/live.js?v={}"></script>"#, env!("CARGO_PKG_VERSION")) } else { String::new() },
     )
 }
 
@@ -136,14 +136,12 @@ fn version_line() -> String {
     let mine = env!("CARGO_PKG_VERSION");
     match super::newer_version() {
         Some(v) => format!(
-            r#"<a class="nav-version update" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="Version {v} is available on GitHub. Update with: docker compose pull, then docker compose up -d"><span>v{mine}</span><span class="nav-new">v{v} available</span></a>"#,
+            r#"<a class="nav-version update" id="nav-version" data-mine="{mine}" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="Version {v} is available on GitHub. Update with: docker compose pull, then docker compose up -d"><span>v{mine}</span><span class="nav-new">v{v} available</span></a>"#,
             v = esc(&v),
         ),
-        None => format!(r#"<a class="nav-version" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="What is new">{APP_NAME} v{mine}</a>"#),
+        None => format!(r#"<a class="nav-version" id="nav-version" data-mine="{mine}" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="What is new">{APP_NAME} v{mine}</a>"#),
     }
 }
 
 const CHANGELOG_URL: &str = "https://github.com/toorone/EPGArr/blob/main/CHANGELOG.md";
 
-/// Lights up the Activity menu item while a build, test or background lookup runs.
-const BUSY_SCRIPT: &str = r#"<script>(function(){var a=document.getElementById('nav-activity');if(!a)return;var t;function check(){fetch('api/busy',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json();}).then(function(j){a.classList.toggle('running',!!j.busy);a.title=j.busy?('Activity: '+j.what+' running'):'Activity';}).catch(function(){}).then(function(){clearTimeout(t);t=setTimeout(check,document.hidden?30000:4000);});}check();document.addEventListener('visibilitychange',function(){if(!document.hidden)check();});})();</script>"#;

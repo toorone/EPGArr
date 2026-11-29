@@ -4,6 +4,34 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.9.0 — 2026-11-29: live pages
+
+### Added
+- **Every page updates live**, over a WebSocket (`/api/live`): no reloading.
+  - Dashboard: the tiles, each guide's status, times and channel count, and
+    Recent builds (an opened build stays open).
+  - Settings › Guides: status, counts, times, source-test results, the order.
+  - Activity: progress, figures, recently looked up titles and the log.
+  - Settings: the users, backups and system checks.
+  - TV Guide: a finished build, a new logo or TMDB match shows by itself and
+    you keep your place, day and group. Viewers get this too.
+  - The menu: the Activity light and "v… available".
+  - Numbers that change light up for a moment. "3 min ago" keeps counting.
+- A small **Live** light under the version: green is live, amber means the
+  page asks every few seconds (a proxy does not pass WebSockets; see the
+  README), red means EPGArr cannot be reached.
+- When something bigger changes (a guide added, other settings saved, your
+  role changed, logged out elsewhere) the page reloads, but never while you
+  type, drag, or have a dialog or menu open.
+
+### Changed
+- The Activity page, the Activity light and the Dashboard no longer poll or
+  reload themselves.
+
+### Fixed
+- Looking whether a build was running briefly took the build's lock and could,
+  with bad luck, make a build think another one was running.
+
 ## 0.8.3 — 2026-11-29
 
 ### Fixed

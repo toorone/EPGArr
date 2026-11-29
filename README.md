@@ -65,6 +65,17 @@ To build the image yourself instead: clone the repository and run `docker build 
 
 Proxy to port 8080. Pass `Host` and `X-Forwarded-Proto` so the guide addresses shown in the pages use your public URL.
 
+The pages update live over a WebSocket (`/api/live`). Most proxies pass it by themselves; in nginx add to the location:
+
+```nginx
+proxy_http_version 1.1;
+proxy_set_header Upgrade $http_upgrade;
+proxy_set_header Connection "upgrade";
+proxy_read_timeout 1h;
+```
+
+Without it the pages still update, by asking every few seconds.
+
 ## Backups
 
 Settings › Backups makes a backup every day and before every restore (settings, guides, overrides, users, custom logos; the newest 30 are kept in `./data/backups`). Download one to keep a copy elsewhere. Backup files contain your TMDB key and password hashes: keep them private.

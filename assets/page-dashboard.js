@@ -20,15 +20,16 @@
       });
       try { setFmt(localStorage.getItem(fmtKey) === 'gz'); } catch (e) { setFmt(false); }
       // Recent builds: a click (or Enter) on a row shows everything recorded for that run.
-      document.querySelectorAll('tr.run-row').forEach(function (row) {
-        var toggle = function () {
-          var d = document.getElementById(row.getAttribute('aria-controls'));
-          var open = d.hidden;
-          d.hidden = !open;
-          row.setAttribute('aria-expanded', open ? 'true' : 'false');
-        };
-        row.addEventListener('click', toggle);
-        row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+      function toggleRun(row) {
+        var d = document.getElementById(row.getAttribute('aria-controls'));
+        var open = d.hidden;
+        d.hidden = !open;
+        row.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+      document.addEventListener('click', function (e) { var r = e.target.closest('tr.run-row'); if (r) toggleRun(r); });
+      document.addEventListener('keydown', function (e) {
+        var r = e.target.closest && e.target.closest('tr.run-row');
+        if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleRun(r); }
       });
       document.querySelectorAll('button.copy').forEach(function (btn) {
         var input = document.getElementById(btn.getAttribute('data-for'));
@@ -47,13 +48,5 @@
           }
         });
       });
-      // Refresh while a build runs, but never while a key is being typed in Get started.
-      function refresh() {
-        var typing = Array.prototype.some.call(document.querySelectorAll('.start-keys input:not([type=hidden])'), function (i) {
-          return i.value !== '' || i === document.activeElement;
-        });
-        if (typing) { setTimeout(refresh, 5000); } else { location.reload(); }
-      }
-      if (window.EPG_BUSY) { setTimeout(refresh, 15000); }
     })();
     

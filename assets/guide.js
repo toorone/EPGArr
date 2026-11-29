@@ -24,6 +24,7 @@
     group: '', query: '',
     cache: new Map(),    // pos -> programmes for the current day
     pending: new Set(),
+    gen: 0,              // goes up when the guide's data changed
     rendered: new Map(), // row index -> {el, loaded}
     dims: null
   };
@@ -244,10 +245,10 @@
   }
 
   function load(list) {
-    var day = S.dayStart;
+    var day = S.dayStart, gen = S.gen;
     list.forEach(function (p) { S.pending.add(p); });
     getJSON('progs=1&ch=' + list.join(',') + '&from=' + S.dayStart + '&to=' + S.dayEnd).then(function (j) {
-      if (day !== S.dayStart) return;
+      if (day !== S.dayStart || gen !== S.gen) return;
       list.forEach(function (p) { S.cache.set(p, []); });
       j.progs.forEach(function (p) { S.cache.get(p[1]).push(p); });
       render();
@@ -255,7 +256,7 @@
       status.hidden = false;
       status.textContent = 'Could not load programmes: ' + e.message;
     }).then(function () {
-      list.forEach(function (p) { S.pending.delete(p); });
+      if (gen === S.gen) list.forEach(function (p) { S.pending.delete(p); });
     });
   }
 
@@ -640,6 +641,30 @@
   window.addEventListener('epg-logo-updated', function (e) {
     S.channels.forEach(function (c) { if (c[1] === e.detail.id) c[3] = e.detail.logo || null; });
     resetRows();
+  });
+
+  // A build finished, or a logo or TMDB match changed (live.js): load the new data, keep your place.
+  window.addEventListener('epg-guide-changed', function () {
+    getJSON('channels=1').then(function (j) {
+      if (j.empty || !S.dayStart) { return; }
+      S.gen++;
+      S.cache.clear();
+      S.pending.clear();
+      S.channels = j.channels;
+      S.min = j.min;
+      S.max = j.max;
+      if (S.group && !(j.groups || []).some(function (g) { return g[0] === S.group; })) S.group = '';
+      chipsBox.textContent = '';
+      buildChips(j.groups || []);
+      var q = S.query.toLowerCase();
+      S.rows = sortRows(S.channels.filter(function (c) {
+        if (S.group && c[4] !== S.group) return false;
+        return !q || c[2].toLowerCase().indexOf(q) >= 0 || c[1].toLowerCase().indexOf(q) >= 0;
+      }));
+      el('g-prev').disabled = S.dayStart <= localMidnight(S.min);
+      el('g-next').disabled = S.dayEnd >= S.max;
+      resetRows();
+    }).catch(function () {});
   });
 
   setInterval(placeNowLine, 30000);

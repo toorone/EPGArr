@@ -12,6 +12,7 @@ pub mod dash;
 pub mod guides;
 pub mod html;
 pub mod jobs;
+pub mod live;
 pub mod logfile;
 pub mod logo;
 pub mod presets;
@@ -72,6 +73,7 @@ pub struct App {
     pub assets: PathBuf,
     pub sessions: Mutex<HashMap<String, Session>>,
     pub jobs: jobs::Jobs,
+    pub live: live::Live,
 }
 
 pub type Shared = Arc<App>;
@@ -108,7 +110,11 @@ impl App {
             }
         };
         let s = sessions.get_mut(&sid).unwrap();
-        s.seen = now;
+        // A page refreshing itself (live.js) is not the visitor doing something.
+        let quiet = headers.contains_key("x-epg-live");
+        if !quiet {
+            s.seen = now;
+        }
         // The user must still exist, be enabled and have the same password as at login.
         let found = s.user.as_deref().and_then(|u| auth::find_user(&self.data_dir, u)).filter(|x| !x.disabled && auth::fingerprint(&x.hash) == s.fp);
         let admin = found.as_ref().is_some_and(|x| x.role == "admin");
@@ -116,7 +122,18 @@ impl App {
         if user.is_none() {
             s.user = None;
         }
-        Ctx { admin, sid, new_session, user, csrf: s.csrf.clone(), flashes: std::mem::take(&mut s.flashes) }
+        Ctx { admin, sid, new_session, user, csrf: s.csrf.clone(), flashes: if quiet { Vec::new() } else { std::mem::take(&mut s.flashes) } }
+    }
+
+    /// Who is this, without touching the session? Some(is admin) when logged in.
+    pub fn peek(&self, headers: &HeaderMap) -> Option<bool> {
+        let cookie = cookie_value(headers, SESSION_COOKIE)?;
+        let (user, fp) = {
+            let sessions = self.sessions.lock().unwrap();
+            let s = sessions.get(&cookie).filter(|s| timeutil::now_unix() - s.seen < SESSION_IDLE_SECS)?;
+            (s.user.clone()?, s.fp.clone())
+        };
+        auth::find_user(&self.data_dir, &user).filter(|x| !x.disabled && auth::fingerprint(&x.hash) == fp).map(|x| x.role == "admin")
     }
 
     pub fn flash(&self, ctx: &Ctx, kind: &str, msg: impl Into<String>) {
@@ -428,24 +445,6 @@ pub fn viewer_home(ctx: &Ctx) -> Response {
     redirect(ctx, "tv")
 }
 
-/// Is anything running? For the Activity menu item's light.
-async fn busy(State(app): State<Shared>, headers: HeaderMap) -> Response {
-    let ctx = app.ctx(&headers);
-    if ctx.user.is_none() || !ctx.admin {
-        return json(&ctx, StatusCode::UNAUTHORIZED, serde_json::json!({ "busy": false }));
-    }
-    let mut what: Vec<String> = Vec::new();
-    if let Some(j) = app.jobs.running() {
-        what.push(j.label);
-    } else if jobs::build_running(&app) {
-        what.push("Guide build".into());
-    }
-    if jobs::enrich_running(&app) {
-        what.push("background lookups".into());
-    }
-    json(&ctx, StatusCode::OK, serde_json::json!({ "busy": !what.is_empty(), "what": what.join(" and ") }))
-}
-
 pub fn router(app: Shared) -> Router {
     Router::new()
         .route("/", get(dash::page_get))
@@ -457,7 +456,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/logo", get(logo::info).post(logo::post).layer(axum::extract::DefaultBodyLimit::max(4 << 20)))
         .route("/tv", get(tv::guide_page))
         .route("/api/guide", get(tv::guide_api))
-        .route("/api/busy", get(busy))
+        .route("/api/live", get(live::socket))
+        .route("/api/state", get(live::state))
         .route("/api/presets", get(presets::get))
         .route("/api/tmdb", get(tmdbapi::get).post(tmdbapi::post))
         .route("/assets/{*rel}", get(assets))
@@ -473,6 +473,8 @@ pub async fn serve(app: Shared, addr: &str) -> anyhow::Result<()> {
     jobs::resume(&app);
     // A cancel left over from before the shutdown must not stop anything now.
     let _ = std::fs::remove_file(app.data_dir.join(crate::CANCEL_FILE));
+    // Announce changes to the open pages.
+    live::start(app.clone());
     // Look for a new version on GitHub now and every 6 hours.
     let a = app.clone();
     tokio::spawn(async move {
