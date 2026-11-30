@@ -8,7 +8,8 @@ update.
 
 ### Changed
 - The README opens with a shorter introduction; what comes from where is in a
-  list further down. The program itself is the same as 0.12.0.
+  list further down. The Backups and Logs parts match 0.12.0. The program itself
+  is the same as 0.12.0.
 
 ## 0.12.1 — 2026-11-29: README
 

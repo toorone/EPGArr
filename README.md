@@ -96,12 +96,12 @@ Without it the pages still update, by asking every few seconds.
 
 ## Backups
 
-Settings › Backups makes a backup every day and before every restore (settings, guides, overrides, users, custom logos; the newest 30 are kept in `./data/backups`). Download one to keep a copy elsewhere. Backup files contain your TMDB key and password hashes: keep them private.
+Settings › Backups makes a backup every day and before every restore (settings, guides, overrides, users, custom logos) in `./data/backups`. The newest 5 daily ones are kept; you can choose 1 to 30. Download one to keep a copy elsewhere. Backup files contain your TMDB key and password hashes: keep them private.
 
 ## Logs and problems
 
 - `docker logs epgarr`: the program (page requests are not logged; scheduled guide builds and background lookups are).
 - Settings › Advanced › System checks: program, scheduler, data volume and connection tests.
-- `./data/logs/`: logs of builds and tests started from the pages.
+- `./data/logs/epgarr.log`: the same lines, also on the Activity page (3 old files are kept, 12 MB in all).
 
 The program itself is described in [epg-loader/README.md](epg-loader/README.md). Every change is listed in [CHANGELOG.md](CHANGELOG.md).
