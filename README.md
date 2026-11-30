@@ -1,8 +1,17 @@
 # EPGArr
 
-EPGArr builds XMLTV guides for your media server (Emby, Plex, Jellyfin or any XMLTV client): it takes your XMLTV sources and fills in channel logos (tv-logos, iptv-org), posters, ratings and descriptions (TMDB, TVmaze, TheSportsDB), IMDb star ratings and one main category per programme. Several guides, a TV Guide viewer, background lookups, users and backups are all in the web pages.
+EPGArr builds TV guides (XMLTV) for your media server: Emby, Plex, Jellyfin or any other program that reads XMLTV.
 
-EPGArr runs as a single Docker container with one program in it: `epg-loader` serves the web pages and rebuilds the guides on their schedule (no PHP, no web server to set up).
+You give it the address of one or more guide sources. EPGArr downloads them on a schedule, fills in what is missing, and gives you a new address to use in your media server. It adds:
+
+- **Channel logos** from tv-logos and iptv-org
+- **Posters, age ratings and descriptions** from TMDB and TVmaze, and posters for sports matches from TheSportsDB
+- **Star ratings** from IMDb
+- **One main category** per programme, such as Movie, News or Sports
+
+What your source already has is kept, apart from channel logos you replace yourself.
+
+You manage everything in your browser: add guides, watch builds and lookups, browse the TV Guide, and look after users and backups. EPGArr runs as one Docker container, with nothing else to install.
 
 ## Install
 

@@ -1,5 +1,5 @@
 # EPGArr: one container, one program. epg-loader serves the web pages and runs
-# the schedule itself (no PHP, no nginx).
+# the schedule.
 #   docker compose up -d --build
 # Data (database, users, backups, guides, logos) lives in the /data volume.
 
