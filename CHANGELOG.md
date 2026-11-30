@@ -4,6 +4,16 @@ Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.12.4 — 2026-11-29: what you change stays changed
+
+### Fixed
+- The poster of a programme you identified on TMDB was replaced by the source's
+  own poster with the next build. Yours now takes the place of the source's
+  pictures, in the TV Guide and in the guide files.
+- A channel logo or programme changed in the TV Guide while a build was running
+  was undone there by that build. It stays now, and the next build puts it in
+  the guide files.
+
 ## 0.12.3 — 2026-11-29: name and links
 
 ### Changed

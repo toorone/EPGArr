@@ -593,6 +593,28 @@ pub fn wanted_for(
     Ok((wanted, first))
 }
 
+/// Put logos and posters set by hand since `since` back into this guide's tables
+/// (a build that was already running did not know them yet). Returns how many rows changed.
+pub fn reapply_by_hand(conn: &Connection, guide_id: i64, since: i64) -> Result<usize> {
+    let mut n = conn.execute(
+        "UPDATE guide_channels SET logo = (SELECT o.logo_url FROM channel_overrides o WHERE o.channel_id = guide_channels.channel_id)
+         WHERE guide_id = ?1 AND channel_id IN
+             (SELECT channel_id FROM channel_overrides o WHERE o.updated_at >= ?2 AND o.logo_url LIKE '%/logos/custom/%' AND guide_channels.logo IS NOT o.logo_url)",
+        params![guide_id, since],
+    )?;
+    let mut st = conn.prepare("SELECT title FROM tmdb_manual WHERE set_at >= ?1 AND poster_path IS NOT NULL")?;
+    let titles = st.query_map([since], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for t in titles {
+        if let Some(poster) = crate::tmdb::manual_for_title(conn, &t).and_then(|i| i.poster_url()) {
+            n += conn.execute(
+                "UPDATE guide_programmes SET icon = ?3 WHERE guide_id = ?1 AND title = ?2 COLLATE NOCASE AND icon IS NOT ?3",
+                params![guide_id, t, poster],
+            )?;
+        }
+    }
+    Ok(n)
+}
+
 /// Save the matches this guide wants a poster for (replacing its previous list).
 pub fn set_sports_wanted(conn: &Connection, guide_id: i64, wanted: &HashMap<String, i64>) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
@@ -797,6 +819,29 @@ mod tests {
             .query_row("SELECT COUNT(*), MAX(categories) FROM guide_programmes WHERE guide_id = 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!((n, c.as_str()), (1, r#"["Film","Movie"]"#));
+    }
+
+    #[test]
+    fn changes_made_during_a_build_are_put_back() {
+        let conn = open_memory();
+        conn.execute_batch(
+            "INSERT INTO guide_channels (guide_id, pos, channel_id, logo) VALUES (1, 0, 'A', 'http://f/a.png'), (1, 1, 'B', 'http://f/b.png'), (2, 0, 'A', 'http://f/a.png');
+             INSERT INTO guide_programmes (guide_id, channel_pos, start, stop, title, icon) VALUES (1, 0, 1, 2, 'My Show', 'http://f/p.jpg'), (1, 0, 2, 3, 'Other', 'http://f/o.jpg');
+             INSERT INTO channel_overrides (channel_id, logo_url, group_name, updated_at) VALUES ('A', 'http://me/logos/custom/a.png?v=1', '', 100), ('B', 'http://me/logos/custom/b.png', '', 10);",
+        )
+        .unwrap();
+        let info = crate::tmdb::TmdbInfo { found: true, media_type: "tv".into(), id: 7, poster_path: Some("/mine.jpg".into()), ..Default::default() };
+        crate::tmdb::save_manual(&conn, "my show", &info).unwrap();
+        conn.execute("UPDATE tmdb_manual SET set_at = 100", []).unwrap();
+        assert_eq!(reapply_by_hand(&conn, 1, 101).unwrap(), 0, "older than the build");
+        assert_eq!(reapply_by_hand(&conn, 1, 100).unwrap(), 2);
+        assert_eq!(reapply_by_hand(&conn, 1, 100).unwrap(), 0, "nothing left to change");
+        let one = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(one("SELECT logo FROM guide_channels WHERE guide_id = 1 AND channel_id = 'A'"), "http://me/logos/custom/a.png?v=1");
+        assert_eq!(one("SELECT logo FROM guide_channels WHERE guide_id = 1 AND channel_id = 'B'"), "http://f/b.png");
+        assert_eq!(one("SELECT logo FROM guide_channels WHERE guide_id = 2"), "http://f/a.png");
+        assert!(one("SELECT icon FROM guide_programmes WHERE title = 'My Show'").ends_with("/mine.jpg"));
+        assert_eq!(one("SELECT icon FROM guide_programmes WHERE title = 'Other'"), "http://f/o.jpg");
     }
 
     #[test]

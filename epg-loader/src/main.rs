@@ -862,7 +862,7 @@ fn store_guide(
             sub_title: p.sub_title.as_deref(),
             episode: p.episode.as_deref(),
             desc: p.desc.as_deref().or(plan.desc.as_deref()),
-            icon: p.icon.as_deref().or(plan.icon.as_deref()),
+            icon: if plan.replace_icon { plan.icon.as_deref() } else { p.icon.as_deref().or(plan.icon.as_deref()) },
             rating: p.rating.as_deref().or(plan.rating.as_ref().map(|(_, v)| v.as_str())),
             categories: &p.categories,
             extra_category: plan.category.as_deref(),
@@ -1257,9 +1257,12 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
                     }
                 }
             }
-            if !p.has_icon {
+            // The poster of a match made by hand wins, even over the source's own.
+            let by_hand = key.as_deref().and_then(|k| k.split('|').next()).is_some_and(|norm| manual_titles.contains(norm));
+            if !p.has_icon || by_hand {
                 if let Some(u) = info.poster_url() {
                     plan.icon = Some(u);
+                    plan.replace_icon = by_hand;
                     posters += 1;
                 }
             }
@@ -1358,7 +1361,16 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
             errors.push(format!("saving where each logo came from: {e:#}"));
         }
         match store_guide(conn, target.id, &scan, &channel_logo, &overrides, &plans, &prog_groups, now) {
-            Ok((c, n)) => println!("Guide page tables: {c} channels, {n} programmes"),
+            Ok((c, n)) => {
+                println!("Guide page tables: {c} channels, {n} programmes");
+                // What was changed in the TV Guide while this build ran is not lost from it.
+                let since = timeutil::now_unix() - started.elapsed().as_secs() as i64 - 1;
+                match db::reapply_by_hand(conn, target.id, since) {
+                    Ok(0) => {}
+                    Ok(_) => println!("Logos or posters changed during the build are in the TV Guide; the guide files get them with the next build"),
+                    Err(e) => errors.push(format!("keeping logos and posters changed during the build: {e:#}")),
+                }
+            }
             Err(e) => errors.push(format!("saving the guide page tables (the previous ones were kept): {e:#}")),
         }
     }

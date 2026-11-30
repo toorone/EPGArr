@@ -55,13 +55,15 @@ pub struct Scan {
     pub programmes: Vec<ProgInfo>,
 }
 
-/// What to add to one programme. Only filled for things that are missing.
+/// What to add to one programme. Only filled for things that are missing, except a poster you picked.
 #[derive(Debug, Default, Clone)]
 pub struct ProgPlan {
     pub drop: bool,
     pub desc: Option<String>,
     pub category: Option<String>,
     pub icon: Option<String>,
+    /// `icon` was picked by hand: it takes the place of the source's own pictures.
+    pub replace_icon: bool,
     /// (system, value)
     pub rating: Option<(String, String)>,
     /// (system, value) for a <star-rating>, e.g. ("IMDb", "7.8/10").
@@ -411,6 +413,11 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
             continue;
         }
 
+        // A poster picked by hand takes the place of every picture the source has for the programme.
+        let replaces = |e: &BytesStart, depth: usize| {
+            depth == 2 && matches!(e.name().as_ref(), b"icon" | b"image") && pending_plan.is_some_and(|p| p.replace_icon && p.icon.is_some())
+        };
+
         // An empty <icon src=""/> is replaced when we have a real one to add.
         let replacing_icon = pending_logo.is_some() || pending_plan.map_or(false, |p| p.icon.is_some());
 
@@ -433,7 +440,7 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                         }
                         _ => {}
                     }
-                } else if is_bad_icon(&e) || (depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon)) {
+                } else if is_bad_icon(&e) || replaces(&e, depth) || (depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon)) {
                     drop_it = true;
                 } else if depth >= 2 && e.name().as_ref() == b"image" {
                     image = Some((depth, vec![Event::Start(e.into_owned())], String::new()));
@@ -477,7 +484,7 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                     } else {
                         writer.write_event(Event::Empty(e))?;
                     }
-                } else if is_bad_icon(&e) || (depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon)) {
+                } else if is_bad_icon(&e) || replaces(&e, depth) || (depth == 2 && drops_icon(&e, pending_logo.is_some(), replacing_icon)) {
                     // dropped
                 } else {
                     writer.write_event(Event::Empty(e))?;
@@ -583,6 +590,20 @@ mod tests {
     fn rewrite_without_plans_is_identity() {
         let out = rewrite(SAMPLE, &HashMap::new(), &[]).unwrap();
         assert_eq!(out, SAMPLE);
+    }
+
+    #[test]
+    fn a_poster_picked_by_hand_replaces_the_sources_pictures() {
+        let xml = br#"<tv><channel id="A"><display-name>A</display-name><icon src="https://x/a.png"/></channel>
+<programme start="20240101000000 +0000" channel="A"><title>T</title><icon src="https://x/old.jpg"/><icon src="https://x/old2.jpg"></icon><image type="poster">https://x/old3.jpg</image><credits><actor>Al<image>https://x/al.jpg</image></actor></credits></programme>
+<programme start="20240101010000 +0000" channel="A"><title>U</title><icon src="https://x/keep.jpg"/></programme></tv>"#;
+        let by_hand = ProgPlan { icon: Some("https://x/mine.jpg".into()), replace_icon: true, ..Default::default() };
+        let out = String::from_utf8(rewrite(xml, &HashMap::new(), &[by_hand, ProgPlan::default()]).unwrap()).unwrap();
+        assert!(!out.contains("old"), "{out}");
+        assert_eq!(out.matches("https://x/mine.jpg").count(), 1);
+        for kept in ["https://x/a.png", "https://x/al.jpg", "https://x/keep.jpg"] {
+            assert!(out.contains(kept), "{kept} in {out}");
+        }
     }
 
     #[test]
