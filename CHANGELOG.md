@@ -4,6 +4,12 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.12.2 — 2026-11-29: README
+
+### Changed
+- The README opens with a shorter introduction; what comes from where is in a
+  list further down. The program itself is the same as 0.12.0.
+
 ## 0.12.1 — 2026-11-29: README
 
 ### Changed

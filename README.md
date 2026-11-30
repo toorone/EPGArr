@@ -1,17 +1,10 @@
 # EPGArr
 
-EPGArr builds TV guides (XMLTV) for your media server: Emby, Plex, Jellyfin or any other program that reads XMLTV.
+**EPGArr builds better TV guides for Plex, Emby, Jellyfin and any app that reads XMLTV.**
 
-You give it the address of one or more guide sources. EPGArr downloads them on a schedule, fills in what is missing, and gives you a new address to use in your media server. It adds:
+Point it at one or more XMLTV guide sources and it fills in what they're missing: channel logos, show posters, ratings, descriptions and a genre for each programme. Your media server gets one clean guide link per source, rebuilt on a schedule.
 
-- **Channel logos** from tv-logos and iptv-org
-- **Posters, age ratings and descriptions** from TMDB and TVmaze, and posters for sports matches from TheSportsDB
-- **Star ratings** from IMDb
-- **One main category** per programme, such as Movie, News or Sports
-
-What your source already has is kept, apart from channel logos you replace yourself.
-
-You manage everything in your browser: add guides, watch builds and lookups, browse the TV Guide, and look after users and backups. EPGArr runs as one Docker container, with nothing else to install.
+Everything is set up in the web page: guides, users, backups, and a TV Guide you can browse. It runs as a single Docker container, with nothing else to install.
 
 ## Install
 
@@ -61,6 +54,13 @@ Everything that matters is in `./data`. The program runs as its own `epgarr` use
 ## Sources
 
 A guide's source is an http(s) address, or an `.xml` / `.gz` file you put in `./data/sources` (address: `/data/sources/guide.xml`). Addresses in your own network or on the server are refused, also after a redirect, unless **Allow LAN sources** is on in Settings › Advanced.
+
+## Where the extras come from
+
+- **Channel logos:** tv-logos and iptv-org
+- **Posters, ratings and descriptions:** TMDB and TVmaze
+- **Sports posters:** TheSportsDB
+- **Star ratings:** IMDb
 
 ## Users
 
