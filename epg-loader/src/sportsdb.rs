@@ -36,8 +36,12 @@ pub struct Pace {
     pub request: Duration,
     /// A request that failed is tried once more after this.
     pub retry: Duration,
-    /// The site said "too many requests": wait this long.
+    /// The site said "too many requests": wait this long (longer when it says so again),
+    /// and go slower from then on, up to `gap_max` between requests.
     pub limited: Duration,
+    pub gap_max: Duration,
+    /// Make room for new TMDB titles and a rebuild after this long; the schedule goes on from there.
+    pub run_for: Duration,
     /// After this many lookups in a row without an answer ...
     pub in_a_row: usize,
     /// ... wait this long, at most `pauses` times.
@@ -52,6 +56,8 @@ impl Default for Pace {
             request: Duration::from_secs(10),
             retry: Duration::from_secs(3),
             limited: Duration::from_secs(60),
+            gap_max: Duration::from_secs(15),
+            run_for: Duration::from_secs(3600),
             in_a_row: 3,
             pause: Duration::from_secs(300),
             pauses: 3,
@@ -70,6 +76,8 @@ pub struct Status {
     pub done: usize,
     pub found: usize,
     pub total: usize,
+    /// The time between requests that worked (the next run starts near it).
+    pub gap_ms: u64,
     /// The schedule leaves it alone until then (unix time).
     pub retry_at: i64,
     pub updated_unix: i64,
@@ -257,7 +265,7 @@ async fn lookup(client: &reqwest::Client, url: &str, query: &str, p: &Pace) -> R
 /// Look up every match the guides need that is not in the cache yet, saving
 /// each result at once. Returns how many posters are new or changed.
 pub async fn run(conn: &Connection, dir: &Path, url: &str, p: &Pace) -> Result<usize> {
-    let mut st = Status { state: "running".into(), ..Default::default() };
+    let mut st = Status { state: "running".into(), gap_ms: read_status(dir).gap_ms, ..Default::default() };
     let r = tokio::select! {
         r = work(conn, dir, url, p, &mut st) => Some(r),
         _ = crate::cancel_requested() => None,
@@ -304,11 +312,25 @@ async fn work(conn: &Connection, dir: &Path, url: &str, p: &Pace, st: &mut Statu
     let (mut new, mut in_a_row, mut pauses, mut logged) = (0usize, 0usize, 0usize, 0usize);
     let mut again: HashMap<String, usize> = HashMap::new();
     let mut left_over = 0usize;
+    // A little faster than where the last run ended up, in case the limit allows it now.
+    let mut gap = Duration::from_millis(st.gap_ms * 3 / 4).clamp(p.gap, p.gap_max);
+    let mut limits = 0u32;
+    let started = std::time::Instant::now();
     while let Some(q) = todo.pop_front() {
-        tokio::time::sleep(p.gap).await;
+        if started.elapsed() >= p.run_for {
+            st.state = "done".into();
+            st.message = format!("Looked up {} of {} matches, {} found; the rest follows shortly", st.done, st.total, st.found);
+            println!("TheSportsDB: {}", st.message);
+            write_status(dir, st);
+            return Ok(new);
+        }
+        tokio::time::sleep(gap).await;
+        st.gap_ms = gap.as_millis() as u64;
         let failed = match lookup(&client, url, &q, p).await {
             Ok(e) => {
                 in_a_row = 0;
+                limits = 0;
+                st.state = "running".into();
                 st.done += 1;
                 if e.found {
                     st.found += 1;
@@ -319,7 +341,7 @@ async fn work(conn: &Connection, dir: &Path, url: &str, p: &Pace, st: &mut Statu
                 cache.insert(q, e);
                 cache.save(conn)?;
                 st.message = format!("Looked up {} of {} matches, {} found", st.done, st.total, st.found);
-                if st.done % 50 == 0 {
+                if st.done % 100 == 0 {
                     println!("TheSportsDB: {} of {} looked up, {} found", st.done, st.total, st.found);
                 }
                 write_status(dir, st);
@@ -327,7 +349,6 @@ async fn work(conn: &Connection, dir: &Path, url: &str, p: &Pace, st: &mut Statu
             }
             Err(f) => f,
         };
-        in_a_row += 1;
         match failed {
             Failed::Refused(code) => {
                 st.state = "failed".into();
@@ -338,13 +359,32 @@ async fn work(conn: &Connection, dir: &Path, url: &str, p: &Pace, st: &mut Statu
                 return Ok(new);
             }
             Failed::Limited => {
-                println!("TheSportsDB: request limit reached; waiting {} s", p.limited.as_secs());
+                limits += 1;
+                if limits > 10 {
+                    st.state = "failed".into();
+                    st.message = format!("The request limit stays reached; {} of {} looked up, the rest is tried again later", st.done, st.total);
+                    st.retry_at = timeutil::now_unix() + TRY_AGAIN;
+                    eprintln!("warning: TheSportsDB: {}", st.message);
+                    write_status(dir, st);
+                    return Ok(new);
+                }
+                // Said once per step down, not at every wait (the Activity page shows those).
+                let slower = (gap * 2).min(p.gap_max);
+                if slower > gap {
+                    gap = slower;
+                    println!("TheSportsDB: request limit reached; going slower, one lookup every {} s", gap.as_secs_f64().round());
+                }
+                let wait = p.limited * limits.min(5);
                 st.state = "paused".into();
-                st.message = format!("Request limit reached; waiting {} s", p.limited.as_secs());
+                st.message = format!("Looked up {} of {} matches, {} found; request limit reached, waiting {} s", st.done, st.total, st.found, wait.as_secs());
                 write_status(dir, st);
-                tokio::time::sleep(p.limited).await;
+                tokio::time::sleep(wait).await;
+                // Not this match's fault: it is next again.
+                todo.push_front(q);
+                continue;
             }
             Failed::Trouble(why) => {
+                in_a_row += 1;
                 logged += 1;
                 if logged <= MAX_LOGGED {
                     eprintln!("warning: TheSportsDB: {why}, also on a second try ({})", q.replace('_', " "));
@@ -406,6 +446,11 @@ mod tests {
 
     /// A site that answers (true) or hangs (false) per connection, in turn.
     async fn site(plan: Vec<bool>) -> String {
+        site_with(plan.into_iter().map(|ok| if ok { 1 } else { 0 }).collect()).await
+    }
+
+    /// 0: hangs, 1: answers, 2: says "too many requests"; answers when the plan is done.
+    async fn site_with(plan: Vec<u8>) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/searchevents.php", l.local_addr().unwrap());
@@ -413,12 +458,16 @@ mod tests {
             let mut n = 0;
             loop {
                 let (mut s, _) = l.accept().await.unwrap();
-                let ok = plan.get(n).copied().unwrap_or(true);
+                let what = plan.get(n).copied().unwrap_or(1);
                 n += 1;
                 tokio::spawn(async move {
                     let mut b = [0; 1024];
                     let _ = s.read(&mut b).await;
-                    if !ok {
+                    if what == 2 {
+                        let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                        return;
+                    }
+                    if what == 0 {
                         tokio::time::sleep(Duration::from_secs(30)).await;
                     }
                     let body = r#"{"event":[{"dateEvent":"2024-05-01","strPoster":"https://p/new.jpg"}]}"#;
@@ -431,7 +480,7 @@ mod tests {
 
     fn quick() -> Pace {
         let ms = Duration::from_millis;
-        Pace { gap: ms(1), request: ms(300), retry: ms(5), limited: ms(5), in_a_row: 2, pause: ms(400), pauses: 1 }
+        Pace { gap: ms(1), request: ms(300), retry: ms(5), limited: ms(5), gap_max: ms(8), run_for: Duration::from_secs(60), in_a_row: 2, pause: ms(400), pauses: 1 }
     }
 
     fn wanting(n: usize, name: &str) -> (Connection, std::path::PathBuf) {
@@ -460,6 +509,27 @@ mod tests {
         // Nothing left to do, and nothing new to build for.
         assert_eq!(run(&conn, &dir, &url, &quick()).await.unwrap(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_request_limit_slows_it_down_and_loses_nothing() {
+        let url = site_with(vec![1, 2, 2, 2, 2, 1, 2, 1]).await;
+        let (conn, dir) = wanting(5, "limit");
+        assert_eq!(run(&conn, &dir, &url, &quick()).await.unwrap(), 5);
+        let st = read_status(&dir);
+        assert_eq!((st.state.as_str(), st.done, st.retry_at, st.gap_ms), ("done", 5, 0, 8));
+        // It never stops saying so: left alone for a while, what was found is kept.
+        let mut plan = vec![1];
+        plan.extend(vec![2; 30]);
+        let url = site_with(plan).await;
+        let (conn, dir) = wanting(3, "limit2");
+        assert_eq!(run(&conn, &dir, &url, &quick()).await.unwrap(), 1);
+        assert!(read_status(&dir).state == "failed" && read_status(&dir).retry_at > 0);
+        // After `run_for` it makes room, and is due again at once.
+        let (conn, dir) = wanting(3, "room");
+        let url = site_with(vec![]).await;
+        assert_eq!(run(&conn, &dir, &url, &Pace { run_for: Duration::ZERO, ..quick() }).await.unwrap(), 0);
+        assert!(read_status(&dir).state == "done" && read_status(&dir).retry_at == 0);
     }
 
     #[tokio::test]

@@ -16,7 +16,11 @@ use super::html::{csrf_field, esc, icon, page};
 use super::{auth, html_page, jobs, read_post, redirect, with_cookie, App, Ctx, Shared};
 use crate::timeutil;
 
-pub const BACKUP_KEEP: usize = 30;
+/// Daily backups kept: the setting backup_keep, from 1 to this.
+pub const BACKUP_MAX: usize = 30;
+const BACKUP_DEFAULT: usize = 5;
+/// Backups you made yourself and those made before a restore: this many in all.
+const OTHERS_KEEP: usize = 30;
 /// Unpacked size.
 const MAX_BACKUP: u64 = 256 << 20;
 const BACKUP_TABLES: [&str; 4] = ["settings", "guides", "channel_overrides", "tmdb_manual"];
@@ -38,7 +42,7 @@ fn checked(on: bool) -> &'static str {
 // A backup is one gzipped JSON file in <data dir>/backups/: the settings, the
 // guides, channel overrides, TMDB matches made by hand, users and the custom
 // channel logos. The newest
-// BACKUP_KEEP are kept. Restoring makes a backup of the current state first.
+// "backup_keep" daily ones are kept. Restoring makes a backup of the current state first.
 
 pub struct Backup {
     pub name: String,
@@ -187,19 +191,38 @@ pub fn backup_create(app: &App, reason: &str) -> Result<String, String> {
         std::thread::sleep(std::time::Duration::from_millis(1000));
     }
     crate::output::write_atomic(&dir.join(&name), &bytes).map_err(|_| "The backup could not be written.".to_string())?;
-    for old in backups(app).into_iter().skip(BACKUP_KEEP) {
-        let _ = std::fs::remove_file(dir.join(old.name));
-    }
+    prune_backups(app);
     Ok(name)
 }
 
-/// A backup a day: made when the newest is more than a day old.
+/// The local calendar day of a unix time.
+fn day_of(t: i64) -> Option<jiff::civil::Date> {
+    jiff::Timestamp::from_second(t).ok().map(|t| t.to_zoned(jiff::tz::TimeZone::system()).date())
+}
+
+fn backup_keep(app: &App) -> usize {
+    settings(app).get("backup_keep").and_then(|v| v.parse().ok()).filter(|n| (1..=BACKUP_MAX).contains(n)).unwrap_or(BACKUP_DEFAULT)
+}
+
+/// Which backups (newest first) are too many: daily ones past `keep`, others past OTHERS_KEEP.
+fn too_many(list: Vec<Backup>, keep: usize) -> Vec<Backup> {
+    let (daily, others): (Vec<_>, Vec<_>) = list.into_iter().partition(|b| b.reason == "daily");
+    daily.into_iter().skip(keep).chain(others.into_iter().skip(OTHERS_KEEP)).collect()
+}
+
+fn prune_backups(app: &App) {
+    for old in too_many(backups(app), backup_keep(app)) {
+        let _ = std::fs::remove_file(backups_dir(app).join(&old.name));
+    }
+}
+
+/// A backup a day, always.
 pub fn backup_daily(app: &App) {
     if !app.data_dir.is_dir() || !app.data_dir.join("epg.db").exists() {
         return;
     }
-    let list = backups(app);
-    if list.first().map_or(true, |b| timeutil::now_unix() - b.time > 86_400) {
+    // One every calendar day (checked every hour, so shortly after midnight), whatever else was backed up.
+    if backups(app).iter().find(|b| b.reason == "daily").map_or(true, |b| day_of(b.time) != day_of(timeutil::now_unix())) {
         if let Err(e) = backup_create(app, "daily") {
             eprintln!("warning: daily backup: {e}");
         }
@@ -285,6 +308,7 @@ fn setting_ok(key: &str, value: &str) -> bool {
         "language" => choices::is_language(value),
         "rating_country" => choices::is_rating_country(value),
         "logo_country" => choices::is_logo_country(value),
+        "backup_keep" => value.parse::<usize>().is_ok_and(|n| (1..=BACKUP_MAX).contains(&n)),
         "refresh_hours" => value.parse::<f64>().is_ok_and(|h| (0.5..=168.0).contains(&h)),
         "logo_source" => ["iptv-org", "off"].contains(&value),
         "tmdb_background" | "imdb_ratings" | "tvmaze" | "sportsdb" | "update_check" | "setup_done" => ["0", "1"].contains(&value),
@@ -555,7 +579,10 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 <div class="form-actions"><button form="user-add">Add user</button></div>
 </section>
 <section class="card set-panel" id="backups"><div class="hero-head"><h2>Backups</h2><div class="head-actions"><button form="bk-create">Back up now</button><label class="button secondary bk-upload">Restore from a file…<input form="bk-upload" type="file" name="file" accept=".gz,application/gzip" data-autosubmit></label></div></div>
-<p class="hint mt0">Settings, guides, channel overrides, your TMDB matches, users and custom logos. One is made every day automatically and before every restore; the newest {keep} are kept in the data folder.</p>
+<p class="hint mt0">Settings, guides, channel overrides, your TMDB matches, users and custom logos. One is made every day automatically, and before every restore. Yours and those made before a restore are kept too, the newest {others}.</p>
+<label for="backup_keep">Daily backups to keep</label>
+<input type="number" id="backup_keep" name="backup_keep" min="1" max="{bmax}" step="1" value="{keep}" required class="short">
+<p class="hint">1 to {bmax}. When there are more, the oldest daily backups are deleted.</p>
 <div data-live="backups">{bk_table}</div>
 </section>
 <section class="card set-panel" id="advanced"><h2>Advanced</h2>
@@ -593,7 +620,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         c_update = checked(on("update_check", "1", "0")),
         logo_country = choices::logo_country_options(&v("logo_country", "us"), None),
         refresh_hours = esc(&v("refresh_hours", "12")),
-        keep = BACKUP_KEEP,
+        keep = esc(&v("backup_keep", &BACKUP_DEFAULT.to_string())),
+        others = OTHERS_KEEP,
+        bmax = BACKUP_MAX,
         version = env!("CARGO_PKG_VERSION"),
         open = if bad > 0 { " open" } else { "" },
         bad_cls = if bad > 0 { "bad-text" } else { "ok-text" },
@@ -678,6 +707,11 @@ fn save_settings(app: &Shared, ctx: &Ctx, f: &Posted) -> Response {
         errors.push("Refresh interval must be between 0.5 and 168 hours.");
     }
     kv.push(("refresh_hours", hours.map_or("12".into(), |h| h.to_string())));
+    let keep = f.get("backup_keep").trim().parse::<usize>().ok();
+    if !keep.is_some_and(|n| (1..=BACKUP_MAX).contains(&n)) {
+        errors.push("Daily backups to keep must be between 1 and 30.");
+    }
+    kv.push(("backup_keep", keep.unwrap_or(BACKUP_DEFAULT).to_string()));
     kv.push(("logo_source", if f.has("logo_source") { "iptv-org" } else { "off" }.into()));
     for k in ["tmdb_background", "imdb_ratings", "tvmaze", "sportsdb", "update_check", "allow_lan_sources"] {
         kv.push((k, if f.has(k) { "1" } else { "0" }.into()));
@@ -712,6 +746,7 @@ fn save_settings(app: &Shared, ctx: &Ctx, f: &Posted) -> Response {
     })();
     match r {
         Ok(()) => {
+            prune_backups(app);
             // Old test results no longer apply: test the new settings.
             jobs::queue_check(app);
             app.flash(ctx, "ok", "Settings saved. They apply from the next build. The TMDB key and source are being tested; see Advanced › System checks for the result.");
@@ -920,6 +955,20 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: Reque
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_daily_backups_go_the_others_stay() {
+        let b = |n: i64, reason: &str| Backup { name: format!("{reason}{n}"), time: n, size: 1, reason: reason.into() };
+        let mut list: Vec<Backup> = (1..=8).rev().map(|n| b(n, "daily")).collect();
+        list.extend((1..=3).rev().map(|n| b(n, "manual")));
+        list.sort_by(|a, b| b.time.cmp(&a.time));
+        let gone: Vec<String> = too_many(list, 5).into_iter().map(|b| b.name).collect();
+        assert_eq!(gone, ["daily3", "daily2", "daily1"]);
+        assert!(setting_ok("backup_keep", "30") && !setting_ok("backup_keep", "31") && !setting_ok("backup_keep", "0") && !setting_ok("backup_keep", "x"));
+        assert_eq!(day_of(1_000_000), day_of(1_000_001));
+        assert_ne!(day_of(1_000_000), day_of(1_000_000 + 86_400));
+    }
+
 
     #[test]
     fn a_tampered_backup_is_cleaned() {

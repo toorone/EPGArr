@@ -13,3 +13,8 @@ services:
       - PGID=1000             # group that owns ./data
     volumes:
       - ./data:/data          # database, users, backups, logs, guide files, logos
+    logging:                  # Docker's own log (docker logs): at most 3 files of 10 MB
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

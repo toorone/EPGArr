@@ -8,9 +8,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const LOG_NAME: &str = "epgarr.log";
-/// The log is moved to epgarr.log.1 when it grows past this.
+/// A log that grows past this becomes epgarr.log.1 (the one before .2, and so on),
+/// KEEP old ones at most: 12 MB in all.
 #[cfg_attr(not(unix), allow(dead_code))]
-const MAX_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_BYTES: u64 = 3 * 1024 * 1024;
+#[cfg_attr(not(unix), allow(dead_code))]
+const KEEP: u32 = 3;
 
 pub fn log_path(data_dir: &Path) -> PathBuf {
     data_dir.join("logs").join(LOG_NAME)
@@ -23,7 +26,7 @@ fn stamp(line: &str) -> String {
     format!("{}  {}\n", now.strftime("%Y-%m-%d %H:%M:%S"), line.trim_end_matches(['\r', '\n']))
 }
 
-/// Append to the log, starting a new one (keeping the last as .1) when it is too big.
+/// Append to the log, starting a new one when it is too big.
 #[cfg_attr(not(unix), allow(dead_code))]
 struct Sink {
     path: PathBuf,
@@ -35,7 +38,14 @@ impl Sink {
     fn write(&mut self, text: &str) {
         if self.file.as_ref().and_then(|f| f.metadata().ok()).is_some_and(|m| m.len() > MAX_BYTES) {
             self.file = None;
-            let _ = std::fs::rename(&self.path, self.path.with_extension("log.1"));
+            let old = |n: u32| self.path.with_extension(format!("log.{n}"));
+            for n in (1..KEEP).rev() {
+                let _ = std::fs::rename(old(n), old(n + 1));
+            }
+            // Never bigger than that, even when it cannot be moved.
+            if std::fs::rename(&self.path, old(1)).is_err() {
+                let _ = std::fs::write(&self.path, b"");
+            }
         }
         if self.file.is_none() {
             if let Some(dir) = self.path.parent() {
@@ -111,6 +121,15 @@ mod tests {
         sink.write("two\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
         assert!(path.with_extension("log.1").exists());
+        for n in 0..5 {
+            sink.file = None;
+            std::fs::write(&path, vec![b'a' + n; (MAX_BYTES + 1) as usize]).unwrap();
+            sink.file = std::fs::OpenOptions::new().append(true).open(&path).ok();
+            sink.write("new\n");
+        }
+        assert_eq!(std::fs::read(path.with_extension("log.1")).unwrap()[0], b'e');
+        assert_eq!(std::fs::read(path.with_extension("log.3")).unwrap()[0], b'c');
+        assert_eq!(std::fs::read_dir(dir.join("logs")).unwrap().count(), 1 + KEEP as usize);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

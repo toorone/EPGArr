@@ -28,6 +28,11 @@ services:
       - PGID=1000             # group that owns ./data
     volumes:
       - ./data:/data          # database, users, backups, logs, guide files, logos
+    logging:                  # Docker's own log (docker logs): at most 3 files of 10 MB
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 ```
 
 ```bash
@@ -37,7 +42,7 @@ docker compose up -d
 Without Compose, the same in one command:
 
 ```bash
-docker run -d --name epgarr --restart unless-stopped -p 8080:80 -e TZ=America/New_York -e PUID=1000 -e PGID=1000 -v "$PWD/data:/data" ghcr.io/toorone/epgarr:latest
+docker run -d --name epgarr --restart unless-stopped --log-opt max-size=10m --log-opt max-file=3 -p 8080:80 -e TZ=America/New_York -e PUID=1000 -e PGID=1000 -v "$PWD/data:/data" ghcr.io/toorone/epgarr:latest
 ```
 
 Open `http://<server>:8080`, create your account, then add a guide on the **Guides** page and press **Build now**. Each guide's address (e.g. `http://<server>:8080/guides/us-locals.xml`, or `.xml.gz`) goes into your media server as an XMLTV guide source.

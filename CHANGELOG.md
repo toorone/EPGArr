@@ -4,6 +4,29 @@ Every change to EPGArr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.12.0 — 2026-11-29: backups and logs
+
+### Added
+- **Daily backups to keep** (Settings › Backups): 5 by default, 30 at most. A
+  backup is made every calendar day, always, also when you made one yourself
+  that day. Your own backups and those made before a restore are kept apart from
+  these (the newest 30).
+- `docker-compose.yml` limits Docker's own log to 3 files of 10 MB.
+
+### Changed
+- TheSportsDB: when its request limit is reached, the lookups go slower (up to
+  one every 15 seconds) and say so once per step, instead of running into the
+  limit again and again and writing a line each time. A long run stops after an
+  hour so that new TMDB titles and posters get into the guides, then goes on.
+- The log `data/logs/epgarr.log` keeps 3 old files of 3 MB (before: one of 5
+  MB), 12 MB in all, and can no longer outgrow that.
+
+### When you update
+- Daily backups past the newest 5 are deleted; set another number in Settings ›
+  Backups right after updating if you want more.
+- For Docker's log limit, add the `logging:` lines from the README to your own
+  `docker-compose.yml`, then `docker compose up -d`.
+
 ## 0.11.6 — 2026-11-29: build history
 
 ### Changed
