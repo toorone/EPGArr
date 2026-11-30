@@ -1,5 +1,7 @@
 # EPGarr
 
+<img width="1909" height="996" alt="image" src="https://github.com/user-attachments/assets/d3510ebb-d484-457c-b0d2-5db0366900be" />
+
 **EPGarr builds better TV guides for Plex, Emby, Jellyfin and any app that reads XMLTV.**
 
 Point it at one or more XMLTV guide sources and it fills in what they're missing: channel logos, show posters, ratings, descriptions and a genre for each programme. Your media server gets one clean guide link per source, rebuilt on a schedule.
