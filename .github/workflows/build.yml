@@ -85,6 +85,18 @@ jobs:
           test "$ws" = "401" || fail "api/live without a login answered $ws, not 401"
           docker stop -t 15 epgtest
           docker logs epgtest 2>&1 | tail -5
+      - name: Large guide (450,000 programmes) in a container with 320 MB
+        run: |
+          mkdir -p big/sources
+          python3 .github/big-guide.py big/sources/big.xml.gz
+          docker run --rm -v "$PWD/big:/data" --entrypoint epg-loader epgarr:test migrate
+          sudo python3 -c "import sqlite3; c = sqlite3.connect('big/epg.db'); c.execute(\"insert into guides(name,slug,source_url,enabled,sort_order,created_at) values('Big','big','/data/sources/big.xml.gz',1,0,0)\"); c.commit()"
+          start=$(date +%s)
+          docker run --rm -m 320m --memory-swap 320m -v "$PWD/big:/data" --entrypoint epg-loader epgarr:test build --guide big > big.log 2>&1 || {
+            echo "::error::the large guide failed: $(tail -5 big.log | tr '\n' '|')"; exit 1; }
+          echo "::notice::large guide: $(( $(date +%s) - start )) s, $(grep -o 'at most.*' big.log)"
+          tail -12 big.log
+          sudo rm -rf big
       - name: Build (and on main, publish) the image
         uses: docker/build-push-action@v7
         with:

@@ -133,14 +133,27 @@ fn split_genres(s: &str) -> Vec<u64> {
 }
 
 impl TmdbCache {
+    #[cfg(test)]
     pub fn load(conn: &Connection, language: &str, country: &str) -> Result<TmdbCache> {
+        Self::load_where(conn, language, country, |_| true)
+    }
+
+    /// Only the results for these titles: the table holds those of every guide there ever was.
+    pub fn load_for(conn: &Connection, language: &str, country: &str, wanted: &HashMap<String, LookupKey>) -> Result<TmdbCache> {
+        Self::load_where(conn, language, country, |k| wanted.contains_key(k))
+    }
+
+    fn load_where(conn: &Connection, language: &str, country: &str, keep: impl Fn(&str) -> bool) -> Result<TmdbCache> {
         let mut stmt = conn.prepare(
             "SELECT cache_key, found, media_type, tmdb_id, name, poster_path, rating, genres, overview, fetched_at,
                     imdb_id, imdb_checked
              FROM tmdb_cache WHERE language = ?1 AND rating_country = ?2",
         )?;
         let rows = stmt.query_map(params![language, country], |r| {
-            Ok((
+            if !keep(r.get_ref(0)?.as_str()?) {
+                return Ok(None);
+            }
+            Ok(Some((
                 r.get::<_, String>(0)?,
                 TmdbInfo {
                     found: r.get::<_, bool>(1)?,
@@ -155,12 +168,13 @@ impl TmdbCache {
                     imdb_id: r.get(10)?,
                     imdb_checked: r.get::<_, i64>(11)? != 0,
                 },
-            ))
+            )))
         })?;
         let mut entries = BTreeMap::new();
         for row in rows {
-            let (k, v) = row?;
-            entries.insert(k, v);
+            if let Some((k, v)) = row? {
+                entries.insert(k, v);
+            }
         }
         let manual = load_manual(conn).unwrap_or_default();
         Ok(TmdbCache { manual, language: language.to_string(), country: country.to_string(), entries, pending: Vec::new() })
@@ -194,7 +208,7 @@ impl TmdbCache {
         self.pending.len()
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -825,6 +839,9 @@ mod tests {
         assert_eq!(c.get(&auto.key).map(|i| i.id), Some(22), "the hand-made match is used");
         let other_year = make_key("ghost story", Some("2020"), false).unwrap();
         assert_eq!(c.get_fresh(&other_year.key, u64::MAX / 2).map(|i| i.id), Some(22), "for every programme with that title, and it never expires");
+        let only = TmdbCache::load_for(&conn, "en-US", "US", &HashMap::from([(auto.key.clone(), auto.clone())])).unwrap();
+        assert_eq!(only.len(), 1);
+        assert_eq!(TmdbCache::load_for(&conn, "en-US", "US", &HashMap::new()).unwrap().len(), 0, "not wanted, not loaded");
         assert!(manual_titles(&conn).contains("ghost story"));
         assert!(clear_manual(&conn, "GHOST STORY").unwrap());
         let c = TmdbCache::load(&conn, "en-US", "US").unwrap();

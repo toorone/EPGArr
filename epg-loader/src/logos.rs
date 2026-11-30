@@ -68,10 +68,15 @@ fn logo_score(l: &IptvLogo) -> i64 {
 
 impl LogoIndex {
     pub async fn load(client: &reqwest::Client, logos_url: &str, channels_url: &str, cache_dir: &Path) -> Result<Self> {
-        let logos = fetch_cached(client, logos_url, &cache_dir.join("iptv-logos.json")).await?;
-        let chans = fetch_cached(client, channels_url, &cache_dir.join("iptv-channels.json")).await?;
-        let logos: Vec<IptvLogo> = serde_json::from_slice(&logos).context("parsing iptv-org logos.json")?;
-        let chans: Vec<IptvChannel> = serde_json::from_slice(&chans).context("parsing iptv-org channels.json")?;
+        // The text of a list is let go as soon as it is parsed.
+        let logos: Vec<IptvLogo> = {
+            let text = fetch_cached(client, logos_url, &cache_dir.join("iptv-logos.json")).await?;
+            serde_json::from_slice(&text).context("parsing iptv-org logos.json")?
+        };
+        let chans: Vec<IptvChannel> = {
+            let text = fetch_cached(client, channels_url, &cache_dir.join("iptv-channels.json")).await?;
+            serde_json::from_slice(&text).context("parsing iptv-org channels.json")?
+        };
         Ok(Self::build(chans, logos))
     }
 

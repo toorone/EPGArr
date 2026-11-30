@@ -274,7 +274,12 @@ fn feed(conn: &Connection, gid: i64, q: &HashMap<String, String>) -> anyhow::Res
         .query_map(params![gid], |r| Ok(json!([r.get::<_, String>(0)?, r.get::<_, i64>(1)?])))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let (min, max): (Option<i64>, Option<i64>) =
-        conn.query_row("SELECT MIN(start), MAX(stop) FROM guide_programmes WHERE guide_id = ?1", params![gid], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        // Two queries in one: together they would read every programme, apart each is one look at an index.
+        conn.query_row(
+            "SELECT (SELECT MIN(start) FROM guide_programmes WHERE guide_id = ?1), (SELECT MAX(stop) FROM guide_programmes WHERE guide_id = ?1)",
+            params![gid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
     Ok((
         StatusCode::OK,
         json!({ "now": timeutil::now_unix(), "min": min.unwrap_or(0), "max": max.unwrap_or(0), "groups": groups, "channels": channels }),

@@ -343,7 +343,7 @@ async fn lookup_all(conn: &Connection, cfg: &Config, opts: Opts, st: &mut Enrich
     // Skipped titles (news, sports, filler) are counted by the builds, not here.
     st.skipped = 0;
 
-    let mut cache = TmdbCache::load(conn, &cfg.language, &cfg.rating_country)?;
+    let mut cache = TmdbCache::load_for(conn, &cfg.language, &cfg.rating_country, &wanted)?;
     let now_u = now.max(0) as u64;
     let mut keys: Vec<LookupKey> = Vec::new();
     for k in wanted.values() {

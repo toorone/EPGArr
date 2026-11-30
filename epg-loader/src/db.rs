@@ -733,6 +733,23 @@ pub fn sports_wanted(conn: &Connection) -> Result<Vec<String>> {
 
 // ---------------------------------------------------------------- runs
 
+/// No build runs: runs without an end were cut short.
+pub fn close_open_runs(conn: &Connection, now: i64) -> Result<()> {
+    conn.execute("UPDATE runs SET finished_at = ?1, ok = 0, error = 'interrupted' WHERE finished_at IS NULL", params![now])?;
+    Ok(())
+}
+
+/// How many of the guide's last two runs, the last one first, were cut short in a row: 0, 1 or 2.
+pub fn runs_cut_short(conn: &Connection, guide_id: i64) -> usize {
+    let mut n = 0;
+    if let Ok(mut st) = conn.prepare("SELECT finished_at IS NULL OR COALESCE(error, '') = 'interrupted' FROM runs WHERE guide_id = ?1 ORDER BY id DESC LIMIT 2") {
+        if let Ok(rows) = st.query_map([guide_id], |r| r.get::<_, bool>(0)) {
+            n = rows.flatten().take_while(|cut| *cut).count();
+        }
+    }
+    n
+}
+
 /// The guide being built (call only while a build runs: an interrupted run looks the same).
 pub fn building_guide(conn: &Connection) -> Option<i64> {
     conn.query_row("SELECT guide_id FROM runs WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).ok()
@@ -740,10 +757,7 @@ pub fn building_guide(conn: &Connection) -> Option<i64> {
 
 pub fn start_run(conn: &Connection, guide_id: i64, now: i64) -> Result<i64> {
     // We hold the build lock, so any unfinished run was interrupted.
-    conn.execute(
-        "UPDATE runs SET finished_at = ?1, ok = 0, error = 'interrupted' WHERE finished_at IS NULL",
-        params![now],
-    )?;
+    close_open_runs(conn, now)?;
     conn.execute("INSERT INTO runs (started_at, guide_id) VALUES (?1, ?2)", params![now, guide_id])?;
     Ok(conn.last_insert_rowid())
 }
@@ -971,6 +985,25 @@ mod tests {
         assert_eq!((g[&0].as_str(), g[&1].as_str()), ("Movie", "A"));
         drop(sp);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn runs_cut_short_are_counted() {
+        let conn = open_memory();
+        let add = |error: Option<&str>| conn.execute("INSERT INTO runs (started_at, finished_at, ok, error, guide_id) VALUES (1, 2, 0, ?1, 1)", [error]).unwrap();
+        assert_eq!(runs_cut_short(&conn, 1), 0);
+        add(Some("interrupted"));
+        assert_eq!(runs_cut_short(&conn, 1), 1);
+        start_run(&conn, 1, 5).unwrap();
+        assert_eq!(runs_cut_short(&conn, 1), 2, "the running one, and the one before");
+        close_open_runs(&conn, 6).unwrap();
+        assert_eq!((runs_cut_short(&conn, 1), last_run_interrupted(&conn, 1)), (2, true));
+        add(Some("HTTP 503"));
+        assert_eq!(runs_cut_short(&conn, 1), 0);
+        add(None);
+        add(Some("interrupted"));
+        assert_eq!(runs_cut_short(&conn, 1), 1);
+        assert_eq!(runs_cut_short(&conn, 2), 0);
     }
 
     #[test]

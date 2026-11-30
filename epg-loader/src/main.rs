@@ -176,6 +176,9 @@ struct Cli {
     /// build / check: only this guide (its slug, e.g. main); default: every enabled guide
     #[arg(long, global = true)]
     guide: Option<String>,
+    /// build: only the guides that are due (what the scheduler runs)
+    #[arg(long, global = true, hide = true)]
+    scheduled: bool,
     /// serve: address to listen on
     #[arg(long, global = true, env = "EPGARR_LISTEN", default_value = "0.0.0.0:80")]
     listen: String,
@@ -355,7 +358,7 @@ async fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            match build_guides(&conn, &cfg, cli.guide.as_deref(), false, opts).await {
+            match build_guides(&conn, &cfg, cli.guide.as_deref(), cli.scheduled, opts).await {
                 Ok(Outcome::Built) => ExitCode::SUCCESS,
                 Err(e) if e.downcast_ref::<Cancelled>().is_some() => {
                     println!("Build cancelled; the previous guide was kept");
@@ -445,12 +448,15 @@ async fn main() -> ExitCode {
 
 /// True when refresh_hours (the guide's own, else the default) have passed since its last run
 /// started, or when that run was cut short by a shutdown: it is then built again straight away.
+/// Cut short twice in a row (the machine cannot manage it, it seems): half an hour between tries.
 fn is_due(conn: &Connection, guide_id: i64, cfg: &Config) -> bool {
-    if db::last_run_interrupted(conn, guide_id) {
-        return true;
-    }
     let last = db::last_run_started(conn, guide_id).ok().flatten().unwrap_or(0);
-    timeutil::now_unix() - last >= (cfg.refresh_hours * 3600.0) as i64
+    let since = timeutil::now_unix() - last;
+    match db::runs_cut_short(conn, guide_id) {
+        0 => since >= (cfg.refresh_hours * 3600.0) as i64,
+        1 => true,
+        _ => since >= 1_800,
+    }
 }
 
 /// Open (and migrate) epg.db and make sure an
@@ -481,13 +487,10 @@ async fn watch(conn: &Connection, data_dir: &Path, output_dir: Option<&Path>, op
             Ok(cfg) => {
                 waiting_reported = false;
                 enrich::maybe_spawn(conn, &cfg, data_dir, output_dir);
-                match build_guides(conn, &cfg, None, true, opts).await {
-                    Ok(Outcome::Built) => {}
-                    Ok(Outcome::Busy) => println!("a build is already running; will check again shortly"),
-                    Err(e) if e.downcast_ref::<Cancelled>().is_some() => {
-                        println!("Build cancelled; the previous guide was kept")
+                if any_due(conn, &cfg) {
+                    if let Err(e) = scheduled_build(conn, data_dir, output_dir, opts).await {
+                        eprintln!("error: build failed: {e:#}");
                     }
-                    Err(e) => eprintln!("error: build failed: {e:#}"),
                 }
             }
         }
@@ -588,7 +591,7 @@ async fn build_guides(conn: &Connection, cfg: &Config, only: Option<&str>, sched
             continue;
         }
         if scheduled && db::last_run_interrupted(conn, g.id) {
-            println!("Guide \"{}\": its last build was cut short (EPGarr was stopped); building it again now", g.name);
+            println!("Guide \"{}\": its last build was cut short; building it again now", g.name);
         }
         if gcfg.source_url.is_empty() {
             eprintln!("error: guide \"{}\" has no XMLTV source URL yet (set it on the Guides page); skipped", g.name);
@@ -610,6 +613,41 @@ async fn build_guides(conn: &Connection, cfg: &Config, only: Option<&str>, sched
         bail!("{} guide(s) failed: {}", failed.len(), failed.join(", "));
     }
     Ok(Outcome::Built)
+}
+
+/// The most memory this process has used so far, in MB (Linux).
+fn peak_memory_mb() -> Option<u64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb: u64 = s.lines().find_map(|l| l.strip_prefix("VmHWM:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+    Some(kb / 1024)
+}
+
+/// Is any enabled guide due?
+fn any_due(conn: &Connection, cfg: &Config) -> bool {
+    db::guides(conn).unwrap_or_default().iter().any(|g| g.enabled && is_due(conn, g.id, &guide_config(cfg, g)))
+}
+
+/// A scheduled build in a process of its own, so that all its memory goes back to the
+/// system after it, and so that a build the system ends (out of memory) does not take the pages with it.
+async fn scheduled_build(conn: &Connection, data_dir: &Path, output_dir: Option<&Path>, opts: Opts) -> Result<()> {
+    let mut cmd = tokio::process::Command::new(std::env::current_exe().context("finding this program")?);
+    cmd.arg("--data-dir").arg(data_dir);
+    if let Some(o) = output_dir {
+        cmd.arg("--output-dir").arg(o);
+    }
+    if opts.no_tmdb {
+        cmd.arg("--no-tmdb");
+    }
+    cmd.arg("--scheduled").arg("build").stdin(std::process::Stdio::null());
+    let status = cmd.spawn().context("starting the scheduled build")?.wait().await.context("waiting for the scheduled build")?;
+    // 0 done, 1 failed, 3 another build runs, 130 cancelled: it has said so itself.
+    if !matches!(status.code(), Some(0 | 1 | 3 | 130)) && !TERMINATED.load(Ordering::Relaxed) {
+        eprintln!("error: the build was ended by the system ({status}); was there enough memory?");
+        if let Some(_lock) = acquire_lock(data_dir)? {
+            db::close_open_runs(conn, timeutil::now_unix())?;
+        }
+    }
+    Ok(())
 }
 
 /// Take the lock, record the run, build one guide, and record the result.
@@ -1245,6 +1283,10 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         missing.len()
     );
 
+    // The logo lists are large and not needed any more.
+    drop(logo_index);
+    drop(tv_logos);
+
     // 3. Titles for the lookups
     // The background lookups work from this list instead of reading the source again.
     if !opts.dry_run {
@@ -1257,7 +1299,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     }
 
     // 4. TMDB lookups (cached in epg.db)
-    let mut cache = TmdbCache::load(conn, &cfg.language, &cfg.rating_country)?;
+    let mut cache = TmdbCache::load_for(conn, &cfg.language, &cfg.rating_country, &wanted)?;
     let online = if opts.no_tmdb {
         println!("--no-tmdb: using cached TMDB results only");
         false
@@ -1517,10 +1559,11 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         write_status(&target.status, &status)?;
         target.retire_old_files(conn);
         println!(
-            "Wrote {} ({} bytes) and its .gz in {:.1}s",
+            "Wrote {} ({} bytes) and its .gz in {:.1}s{}",
             target.xml.display(),
             xml_bytes,
-            status.duration_secs
+            status.duration_secs,
+            peak_memory_mb().map(|m| format!(", with at most {m} MB of memory")).unwrap_or_default()
         );
     }
     Ok(status)

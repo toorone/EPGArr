@@ -4,6 +4,22 @@ Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.13.1 — 2026-11-30: memory, everywhere else
+
+### Changed
+- Scheduled builds run in a process of their own (as builds from the pages did):
+  their memory goes back to the system after each build, and if the system runs
+  out of memory it ends the build, not the pages.
+- A build that is cut short twice in a row is tried again after half an hour
+  instead of at once, so a guide that is too much for the machine can no longer
+  keep it busy all the time.
+- Builds and background lookups load only the TMDB results of the titles they
+  need, and let go of the logo lists as soon as the logos are chosen.
+- Settings no longer unpacks every backup each time the page is shown.
+- The log says how much memory each build used.
+- The TV Guide opens at once for a large guide: it read every programme to find
+  the first and last time.
+
 ## 0.13.0 — 2026-11-30: large guides, and a tidier Dashboard
 
 ### Changed

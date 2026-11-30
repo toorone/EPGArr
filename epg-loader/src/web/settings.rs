@@ -240,7 +240,23 @@ fn read_backup(bytes: &[u8]) -> Option<Value> {
 }
 
 /// What a backup holds: "12 settings · 3 guides · 2 users · 4 logos".
-fn backup_summary(app: &App, name: &str) -> String {
+fn backup_summary(app: &App, b: &Backup) -> String {
+    /// (name, size, time) and the text, of the backups looked at so far.
+    static SEEN: std::sync::Mutex<Vec<((String, u64, i64), String)>> = std::sync::Mutex::new(Vec::new());
+    let id = (b.name.clone(), b.size, b.time);
+    if let Some((_, t)) = SEEN.lock().unwrap().iter().find(|(i, _)| *i == id) {
+        return t.clone();
+    }
+    let t = read_summary(app, &b.name);
+    let mut seen = SEEN.lock().unwrap();
+    if seen.len() >= 100 {
+        seen.remove(0);
+    }
+    seen.push((id, t.clone()));
+    t
+}
+
+fn read_summary(app: &App, name: &str) -> String {
     let Some(d) = backup_path(app, name).and_then(|p| std::fs::read(p).ok()).and_then(|b| read_backup(&b)) else {
         return "unreadable".into();
     };
@@ -504,7 +520,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
                     r#"<tr><td>{when}</td><td>{made}</td><td class="muted">{sum}</td><td class="num">{kb} KB</td><td class="row-actions"><a class="button ghost" href="settings?backup={url}">Download</a><button class="ghost" form="bk-restore" name="name" value="{n}">Restore</button><button class="ghost danger-text" form="bk-delete" name="name" value="{n}">Delete</button></td></tr>"#,
                     when = esc(&when_long(b.time)),
                     made = esc(if b.reason == "before-restore" { "before a restore" } else { &b.reason }),
-                    sum = esc(&backup_summary(&app, &b.name)),
+                    sum = esc(&backup_summary(&app, b)),
                     kb = super::common::num(((b.size as f64) / 1024.0).round() as i64),
                     url = super::tv::url_encode(&b.name),
                 )
