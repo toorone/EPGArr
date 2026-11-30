@@ -1,4 +1,4 @@
-//! EPGArr (epg-loader): enrich XMLTV guides for media servers (Emby, Plex, Jellyfin or any XMLTV client).
+//! EPGarr (epg-loader): enrich XMLTV guides for media servers (Emby, Plex, Jellyfin or any XMLTV client).
 //!
 //!   epg-loader migrate - create or upgrade epg.db
 //!   epg-loader build   - build once (the default when no command is given)
@@ -159,7 +159,7 @@ fn is_filler(title: &str) -> bool {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "epg-loader", version, about = "EPGArr: enrich XMLTV guides with logos, posters, ratings and categories for your media server")]
+#[command(name = "epg-loader", version, about = "EPGarr: enrich XMLTV guides with logos, posters, ratings and categories for your media server")]
 struct Cli {
     /// Data dir holding epg.db, rules.toml, build.lock and cache/ (keep it outside the web root)
     #[arg(long, global = true, env = "EPG_LOADER_DIR")]
@@ -200,7 +200,7 @@ enum Cmd {
     Check,
     /// Print the version and the database schema version this binary expects, as JSON
     Info,
-    /// Run the EPGArr web pages and the scheduler (watch) in one process
+    /// Run the EPGarr web pages and the scheduler (watch) in one process
     Serve,
 }
 
@@ -588,7 +588,7 @@ async fn build_guides(conn: &Connection, cfg: &Config, only: Option<&str>, sched
             continue;
         }
         if scheduled && db::last_run_interrupted(conn, g.id) {
-            println!("Guide \"{}\": its last build was cut short (EPGArr was stopped); building it again now", g.name);
+            println!("Guide \"{}\": its last build was cut short (EPGarr was stopped); building it again now", g.name);
         }
         if gcfg.source_url.is_empty() {
             eprintln!("error: guide \"{}\" has no XMLTV source URL yet (set it on the Guides page); skipped", g.name);

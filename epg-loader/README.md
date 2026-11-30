@@ -1,6 +1,6 @@
-# EPGArr (epg-loader)
+# EPGarr (epg-loader)
 
-EPGArr is the web app; `epg-loader` is the program behind it (the folder, program and schedule keep that name).
+EPGarr is the web app; `epg-loader` is the program behind it (the folder, program and schedule keep that name).
 
 epg-loader takes an XMLTV guide and fills in what media servers show best (Emby, Plex, Jellyfin or any XMLTV client):
 
@@ -12,7 +12,7 @@ Everything else in the source is copied through unchanged. Each guide is written
 
 ## Installing
 
-EPGArr runs only as a Docker container; see the README in the project root for the install, update and move-over steps. This folder is the program it runs inside the container.
+EPGarr runs only as a Docker container; see the README in the project root for the install, update and move-over steps. This folder is the program it runs inside the container.
 
 ## How it fits together
 

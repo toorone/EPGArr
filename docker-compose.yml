@@ -1,4 +1,4 @@
-# EPGArr: docker compose pull && docker compose up -d
+# EPGarr: docker compose pull && docker compose up -d
 # Then open http://<server>:8080 and create your account.
 services:
   epgarr:

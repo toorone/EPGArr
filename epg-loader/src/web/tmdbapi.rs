@@ -69,7 +69,7 @@ fn client(app: &Shared, conn: &Connection) -> Result<Tmdb, String> {
         return Err("Add your TMDB key in Settings › Artwork & info first.".into());
     }
     let http = reqwest::Client::builder()
-        .user_agent(concat!("EPGArr/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("EPGarr/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(10))
         .build()
         .map_err(|e| e.to_string())?;

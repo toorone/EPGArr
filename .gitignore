@@ -1,4 +1,4 @@
-# EPGArr: code only. No data, logs or build output.
+# EPGarr: code only. No data, logs or build output.
 /data/
 epg-loader/target/
 *.tmp

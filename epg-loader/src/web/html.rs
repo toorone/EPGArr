@@ -2,7 +2,7 @@
 
 use super::Ctx;
 
-pub const APP_NAME: &str = "EPGArr";
+pub const APP_NAME: &str = "EPGarr";
 
 /// Escape text for HTML (also safe inside attribute values).
 pub fn esc(s: &str) -> String {
@@ -108,7 +108,7 @@ pub fn page(ctx: &Ctx, active: &str, title: &str, tools: &str, body: &str) -> St
             role = if ctx.admin { "Admin" } else { "Viewer" },
             out = icon("logout"),
             csrf = csrf_field(ctx),
-            version = format!(r#"{}<span class="nav-live" id="nav-live" title="Connecting to EPGArr"><i></i><span>Live</span></span>"#, version_line()),
+            version = format!(r#"{}<span class="nav-live" id="nav-live" title="Connecting to EPGarr"><i></i><span>Live</span></span>"#, version_line()),
         )
     } else {
         String::new()
@@ -141,7 +141,7 @@ pub fn page(ctx: &Ctx, active: &str, title: &str, tools: &str, body: &str) -> St
     )
 }
 
-/// "EPGArr v0.3.0" at the bottom of the menu; it lights up when GitHub has a newer version.
+/// "EPGarr v0.3.0" at the bottom of the menu; it lights up when GitHub has a newer version.
 fn version_line() -> String {
     let mine = env!("CARGO_PKG_VERSION");
     match super::newer_version() {
@@ -153,5 +153,5 @@ fn version_line() -> String {
     }
 }
 
-const CHANGELOG_URL: &str = "https://github.com/toorone/EPGArr/blob/main/CHANGELOG.md";
+const CHANGELOG_URL: &str = "https://github.com/toorone/EPGarr/blob/main/CHANGELOG.md";
 

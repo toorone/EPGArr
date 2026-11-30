@@ -1,4 +1,4 @@
-//! `epg-loader serve`: the EPGArr web pages, served by the program itself.
+//! `epg-loader serve`: the EPGarr web pages, served by the program itself.
 //! The same process also runs the scheduler (the
 //! `watch` loop), so one container runs one program.
 //!
@@ -244,7 +244,7 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
-/// Scripts, styles, data and forms only from EPGArr's own files, nothing inline;
+/// Scripts, styles, data and forms only from EPGarr's own files, nothing inline;
 /// pictures (logos, posters) from anywhere on the web.
 const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: http: https:; connect-src 'self'; \
                    form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
@@ -365,7 +365,7 @@ pub static SCHEDULER_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic:
 pub static LATEST_VERSION: Mutex<Option<String>> = Mutex::new(None);
 
 /// Answers with a redirect to the newest release.
-const LATEST_URL: &str = "https://github.com/toorone/EPGArr/releases/latest";
+const LATEST_URL: &str = "https://github.com/toorone/EPGarr/releases/latest";
 
 /// "0.3.10" -> [0, 3, 10]
 fn version_parts(v: &str) -> Vec<u64> {
@@ -381,7 +381,7 @@ pub fn newer_version() -> Option<String> {
 /// When GitHub was last asked (unix time).
 static LAST_ASKED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
-/// "https://github.com/toorone/EPGArr/releases/tag/v0.10.0" -> "0.10.0"
+/// "https://github.com/toorone/EPGarr/releases/tag/v0.10.0" -> "0.10.0"
 fn release_version(location: &str) -> Option<String> {
     let v = location.rsplit_once("/releases/tag/v")?.1;
     let ok = v.split('.').count() == 3 && v.split('.').all(|p| !p.is_empty() && p.len() < 6 && p.bytes().all(|b| b.is_ascii_digit()));
@@ -413,7 +413,7 @@ async fn newest_release() -> Result<String, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("EPGArr/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("EPGarr/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|_| failed())?;
     let r = client.get(LATEST_URL).send().await.map_err(|_| failed())?;
@@ -578,7 +578,7 @@ pub async fn serve(app: Shared, addr: &str) -> anyhow::Result<()> {
             tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
         }
     });
-    println!("EPGArr pages on http://{addr}");
+    println!("EPGarr pages on http://{addr}");
     let a = app.clone();
     axum::serve(listener, router(app).into_make_service_with_connect_info::<std::net::SocketAddr>()).with_graceful_shutdown(shutdown(a)).await?;
     Ok(())
@@ -590,9 +590,9 @@ mod version_tests {
 
     #[test]
     fn newest_release() {
-        let r = |v: &str| release_version(&format!("https://github.com/toorone/EPGArr/releases/tag/{v}"));
+        let r = |v: &str| release_version(&format!("https://github.com/toorone/EPGarr/releases/tag/{v}"));
         assert_eq!(r("v0.10.0").as_deref(), Some("0.10.0"));
-        assert_eq!(release_version("https://github.com/toorone/EPGArr/releases"), None);
+        assert_eq!(release_version("https://github.com/toorone/EPGarr/releases"), None);
         for bad in ["", "v", "v1.2", "v1.2.x", "v1..2", "v1.2.3<script>"] {
             assert_eq!(r(bad), None, "{bad}");
         }

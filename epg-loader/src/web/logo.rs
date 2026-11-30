@@ -89,7 +89,7 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::limited(3))
-        .user_agent("EPGArr logo fetch")
+        .user_agent("EPGarr logo fetch")
         .build()
         .map_err(|_| "Could not fetch that address.")?;
     let mut resp = client.get(url).header("Accept", "image/*").send().await.map_err(|_| "Could not fetch that address.")?;

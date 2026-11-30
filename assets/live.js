@@ -1,4 +1,4 @@
-/* EPGArr live updates (every page). The server announces changes over a WebSocket
+/* EPGarr live updates (every page). The server announces changes over a WebSocket
    (api/live); the page then fetches itself and swaps in the marked parts that differ
    (data-live). Where WebSockets are not passed on, it asks api/state instead. */
 (function () {

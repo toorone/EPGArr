@@ -34,7 +34,7 @@ impl Jobs {
 /// until it ends, so a task cut short by a shutdown is started again next time.
 const RUNNING_FILE: &str = "task-running.json";
 
-/// Set when EPGArr is shutting down: a task that ends now was cut short, not finished.
+/// Set when EPGarr is shutting down: a task that ends now was cut short, not finished.
 pub static SHUTTING_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -45,14 +45,14 @@ struct Marker {
     stdout_to: Option<PathBuf>,
 }
 
-/// Start again the task that was running when EPGArr was stopped, if any.
+/// Start again the task that was running when EPGarr was stopped, if any.
 pub fn resume(app: &Shared) {
     let path = app.data_dir.join(RUNNING_FILE);
     let Some(m) = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Marker>(&b).ok()) else {
         let _ = std::fs::remove_file(&path);
         return;
     };
-    println!("Resuming \"{}\", which was cut short when EPGArr stopped", m.label);
+    println!("Resuming \"{}\", which was cut short when EPGarr stopped", m.label);
     let args: Vec<&str> = m.args.iter().map(String::as_str).collect();
     let e = start(app, &m.name, &m.label, &args, m.stdout_to.as_deref());
     if !e.is_empty() {

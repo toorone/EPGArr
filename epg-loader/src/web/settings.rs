@@ -322,7 +322,7 @@ fn setting_ok(key: &str, value: &str) -> bool {
 /// Restore a backup (from the list or an uploaded file). Returns "" or an error.
 fn backup_restore(app: &App, gz: &[u8]) -> String {
     let Some(d) = read_backup(gz).filter(|d| d["format"].as_i64() == Some(1) && d["tables"].is_object()) else {
-        return "That is not an EPGArr backup.".into();
+        return "That is not an EPGarr backup.".into();
     };
     let mut d = d;
     let dropped = clean_backup(&mut d, &app.data_dir);
@@ -587,7 +587,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 </section>
 <section class="card set-panel" id="advanced"><h2>Advanced</h2>
 <div class="hero-head"><h3 class="adv-h">Program</h3><div class="head-actions"><span class="muted" id="upd-result" role="status"></span><button type="button" class="secondary" id="upd-now">Check now</button></div></div>
-<dl><dt>Version</dt><dd>EPGArr {version} (Docker image)</dd><dt>Database schema</dt><dd>{schema}</dd></dl>
+<dl><dt>Version</dt><dd>EPGarr {version} (Docker image)</dd><dt>Database schema</dt><dd>{schema}</dd></dl>
 <p class="hint">To update: docker compose pull, then docker compose up -d. Your data in /data stays.</p>
 <label class="check"><input type="checkbox" name="update_check" value="1"{c_update}> Check GitHub for new versions</label>
 <p class="hint">Every hour and when someone logs in. When a newer version is out, the version at the bottom of the menu lights up. Only the version number is fetched; nothing is sent.</p>

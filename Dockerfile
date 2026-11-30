@@ -1,4 +1,4 @@
-# EPGArr: one container, one program. epg-loader serves the web pages and runs
+# EPGarr: one container, one program. epg-loader serves the web pages and runs
 # the schedule.
 #   docker compose up -d --build
 # Data (database, users, backups, guides, logos) lives in the /data volume.

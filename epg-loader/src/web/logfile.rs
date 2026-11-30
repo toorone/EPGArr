@@ -1,4 +1,4 @@
-//! One log for everything EPGArr does: the pages, the scheduler, guide builds,
+//! One log for everything EPGarr does: the pages, the scheduler, guide builds,
 //! source tests and the background lookups. `epg-loader serve` sends its own
 //! output, and that of every task it starts, through a pipe; each line gets a
 //! time stamp and goes both to the container log (docker logs) and to

@@ -71,7 +71,7 @@ fn get_started(app: &Shared, ctx: &super::Ctx, guides: &[db::Guide]) -> String {
         )
     };
     format!(
-        r#"<div class="card start-card"><h2>{icon}Get started</h2><p class="muted">EPGArr turns your XMLTV source into a guide your media server can use. Three steps:</p><ol class="start-steps">{guide_step}{key_step}<li><strong>Build it and add it to your media server</strong><p class="muted">Press <em>Build now</em> in <a href="guides">Settings › Guides</a>; the first build takes a few minutes. Then copy the guide's address from the Dashboard into Emby, Plex or Jellyfin as an XMLTV guide source. It is rebuilt every {h} hours after that.</p></li></ol></div>"#,
+        r#"<div class="card start-card"><h2>{icon}Get started</h2><p class="muted">EPGarr turns your XMLTV source into a guide your media server can use. Three steps:</p><ol class="start-steps">{guide_step}{key_step}<li><strong>Build it and add it to your media server</strong><p class="muted">Press <em>Build now</em> in <a href="guides">Settings › Guides</a>; the first build takes a few minutes. Then copy the guide's address from the Dashboard into Emby, Plex or Jellyfin as an XMLTV guide source. It is rebuilt every {h} hours after that.</p></li></ol></div>"#,
         icon = icon("check"),
         h = super::common::hours_text(default_hours(app)),
     )
@@ -318,7 +318,7 @@ fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> Stri
         r#"<p class="muted">No builds yet.</p>"#.to_string()
     } else {
         format!(
-            r#"<div class="table-scroll"><table class="compact runs"><thead><tr><th class="chev-col"></th>{gh}<th>Result</th><th>When</th><th class="num">Duration</th><th class="num" title="All channels in this guide">Channels</th><th class="num" title="All programmes in this guide">Programmes</th><th class="num" title="Channel logos in this guide that came from EPGArr (the source had none)">Logos</th><th class="num" title="Programmes in this guide with a poster from EPGArr (the source had none)">Posters</th><th class="num" title="Programmes in this guide with a category from EPGArr, e.g. Movie, News, Sports">Groups</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
+            r#"<div class="table-scroll"><table class="compact runs"><thead><tr><th class="chev-col"></th>{gh}<th>Result</th><th>When</th><th class="num">Duration</th><th class="num" title="All channels in this guide">Channels</th><th class="num" title="All programmes in this guide">Programmes</th><th class="num" title="Channel logos in this guide that came from EPGarr (the source had none)">Logos</th><th class="num" title="Programmes in this guide with a poster from EPGarr (the source had none)">Posters</th><th class="num" title="Programmes in this guide with a category from EPGarr, e.g. Movie, News, Sports">Groups</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
             gh = if several { "<th>Guide</th>" } else { "" },
         )
     };

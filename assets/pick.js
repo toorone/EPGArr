@@ -1,4 +1,4 @@
-/* EPGArr drop-downs: a menu in the app's own style in front of each <select>, with a
+/* EPGarr drop-downs: a menu in the app's own style in front of each <select>, with a
    filter for long lists. The <select> stays and holds the value (and works without this). */
 (function () {
   var proto = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');

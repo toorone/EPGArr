@@ -263,7 +263,7 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
     let script = action == "reorder" || action == "test_source";
     if ctx.user.is_none() {
         if script {
-            return json(&ctx, StatusCode::OK, json!({ "error": "You were logged out (EPGArr was restarted or updated). Reload the page and log in again." }));
+            return json(&ctx, StatusCode::OK, json!({ "error": "You were logged out (EPGarr was restarted or updated). Reload the page and log in again." }));
         }
         return auth::login_page(&app, &ctx, "guides");
     }

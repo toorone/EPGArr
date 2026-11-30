@@ -1,4 +1,4 @@
-/* EPGArr guide grid: virtualised rows, programmes loaded per channel and day. */
+/* EPGarr guide grid: virtualised rows, programmes loaded per channel and day. */
 (function () {
   'use strict';
 
@@ -512,7 +512,7 @@
           out.appendChild(b);
         });
       })
-      .catch(function () { msg('Could not reach EPGArr. Try again.', 'bad-text'); });
+      .catch(function () { msg('Could not reach EPGarr. Try again.', 'bad-text'); });
   }
   function post(fields) {
     var fd = new FormData();

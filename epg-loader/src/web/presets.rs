@@ -1,7 +1,7 @@
 //! Public guides to pick from when adding a guide (api/presets?provider=...).
 //!
 //! The lists are read from the providers' own pages when asked for, so new
-//! guides show up without an EPGArr update, and kept for 12 hours:
+//! guides show up without an EPGarr update, and kept for 12 hours:
 //!   - epgshare01.online: its file listing (epg_ripper_XX1.xml.gz)
 //!   - iptv-epg.org/guides: the links to files/epg-xx.xml.gz
 //!   - epg.guru: the market list in its page, as the 7-day IPTV files on cdn.epg.guru
@@ -142,7 +142,7 @@ pub fn parse_epg_guru(html: &str) -> Vec<Preset> {
 async fn fetch(p: &Provider) -> Result<Vec<Preset>, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
-        .user_agent(concat!("EPGArr/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("EPGarr/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
     let r = client.get(p.page).send().await.map_err(|_| format!("Could not reach {}.", p.name))?;

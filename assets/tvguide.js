@@ -1,4 +1,4 @@
-/* EPGArr TV Guide page: guide picker, search box, logo dialog, group strip and programme search.
+/* EPGarr TV Guide page: guide picker, search box, logo dialog, group strip and programme search.
    The page sets window.EPG_GUIDE (selected guide) and window.EPG_GUIDES (all guide slugs). */
   (function () {
     var known = window.EPG_GUIDES || [];

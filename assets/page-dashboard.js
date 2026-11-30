@@ -1,4 +1,4 @@
-/* EPGArr Dashboard page script. */
+/* EPGarr Dashboard page script. */
     (function () {
       // XML | GZ switch next to each guide address; the choice is remembered.
       var fmtKey = 'epg-url-format';

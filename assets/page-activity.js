@@ -1,4 +1,4 @@
-/* EPGArr Activity page script. */
+/* EPGarr Activity page script. */
     (function () {
       var data = window.EPG_ACTIVITY;
       var supported = !!window.EPG_SUPPORTED;

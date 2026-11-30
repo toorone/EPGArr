@@ -1,6 +1,6 @@
 # EPGarr
 
-**EPGArr builds better TV guides for Plex, Emby, Jellyfin and any app that reads XMLTV.**
+**EPGarr builds better TV guides for Plex, Emby, Jellyfin and any app that reads XMLTV.**
 
 Point it at one or more XMLTV guide sources and it fills in what they're missing: channel logos, show posters, ratings, descriptions and a genre for each programme. Your media server gets one clean guide link per source, rebuilt on a schedule.
 
@@ -14,7 +14,7 @@ The image is published on GitHub as `ghcr.io/toorone/epgarr:latest` (every push 
 docker pull ghcr.io/toorone/epgarr:latest
 ```
 
-Make a folder for EPGArr with this `docker-compose.yml` in it, and start it:
+Make a folder for EPGarr with this `docker-compose.yml` in it, and start it:
 
 ```yaml
 services:

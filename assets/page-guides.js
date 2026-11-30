@@ -1,4 +1,4 @@
-/* EPGArr Guides page script. */
+/* EPGarr Guides page script. */
     (function () {
       var $ = function (id) { return document.getElementById(id); };
       // "More" menus: close on a click elsewhere, on Escape, and when another one opens.
@@ -155,7 +155,7 @@
         }).then(function (j) {
           if (j.error) { done('bad-text', j.error); return; }
           setTimeout(poll, 1500);
-        }).catch(function (e) { done('bad-text', 'Could not start the test: ' + (e && e.message ? e.message : 'no connection to EPGArr') + '.'); });
+        }).catch(function (e) { done('bad-text', 'Could not start the test: ' + (e && e.message ? e.message : 'no connection to EPGarr') + '.'); });
       });
       // Source: "Your own source" (an address) or "Public guides" (pick one; its address is filled in).
       (function () {

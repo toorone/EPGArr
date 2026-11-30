@@ -1,8 +1,13 @@
 # Changelog
 
-Every change to EPGArr is written down here, newest first. Each release lists
+Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
+
+## 0.12.3 — 2026-11-29: name and links
+
+### Changed
+- EPGarr has its name and links the same everywhere.
 
 ## 0.12.2 — 2026-11-29: README
 
@@ -14,7 +19,7 @@ update.
 ## 0.12.1 — 2026-11-29: README
 
 ### Changed
-- The README's introduction says in plain words what EPGArr does and adds. The
+- The README's introduction says in plain words what EPGarr does and adds. The
   program itself is the same as 0.12.0.
 
 ## 0.12.0 — 2026-11-29: backups and logs
@@ -108,7 +113,7 @@ update.
   release at once and shows the answer.
 
 ### Fixed
-- The new-version light could come up to 6 hours late. EPGArr now looks every
+- The new-version light could come up to 6 hours late. EPGarr now looks every
   hour and when someone logs in.
 - It announces published releases only. Before, it read the version in the
   source code and could announce one whose image was not out yet.
@@ -144,9 +149,9 @@ update.
   dialog) are lists to pick from instead of boxes to type in, with a filter.
   The server only accepts values from the same lists, whatever a browser
   sends, and the program ignores anything else it finds saved.
-- Drop-downs have EPGArr's own style.
+- Drop-downs have EPGarr's own style.
 - A source must be a real http(s) address, or an `.xml` / `.gz` file on the
-  server outside EPGArr's own and system folders (links are followed and
+  server outside EPGarr's own and system folders (links are followed and
   checked too).
 
 ### Security
@@ -160,7 +165,7 @@ update.
 - Visitors who never log in are forgotten after 4 hours, so they cannot fill
   the memory. Guide sources have a size limit (4 GB, 8 GB unpacked).
 - A Content-Security-Policy on every page; the cookie is https-only when you
-  reach EPGArr over https. Passwords are at most 72 characters (more was never
+  reach EPGarr over https. Passwords are at most 72 characters (more was never
   used).
 
 ### When you update
@@ -184,7 +189,7 @@ update.
   - Numbers that change light up for a moment. "3 min ago" keeps counting.
 - A small **Live** light under the version: green is live, amber means the
   page asks every few seconds (a proxy does not pass WebSockets; see the
-  README), red means EPGArr cannot be reached.
+  README), red means EPGarr cannot be reached.
 - When something bigger changes (a guide added, other settings saved, your
   role changed, logged out elsewhere) the page reloads, but never while you
   type, drag, or have a dialog or menu open.
@@ -282,7 +287,7 @@ update.
 ### Changed
 - **One log for everything.** The Activity page has a single **Log** instead of
   a separate background-lookups log and guide-build log. It shows everything
-  EPGArr does, with the date and time on every line: guide builds (scheduled
+  EPGarr does, with the date and time on every line: guide builds (scheduled
   and started from the pages), source tests, background lookups, start-up,
   shutdown and warnings. The same lines go to `docker logs epgarr` and to
   `logs/epgarr.log` in the data folder (kept to 5 MB, the previous one as
@@ -316,7 +321,7 @@ update.
 ## 0.6.0 — 2026-11-27: its own user
 
 ### Changed
-- EPGArr runs as its own **`epgarr` user** with the ids you set in
+- EPGarr runs as its own **`epgarr` user** with the ids you set in
   `docker-compose.yml`: `PUID` and `PGID` (default 1000:1000). Files in
   `./data` belong to you on the host. It used to run as `www-data` (uid 82).
 
@@ -353,7 +358,7 @@ update.
   description, and pick the right one.
   - The match is saved in the database and used for **every programme with
     that title, in every guide and every build from now on**. It wins over the
-    automatic search, never expires, and works even for titles EPGArr would
+    automatic search, never expires, and works even for titles EPGarr would
     normally skip (news, sports).
   - The poster shows in the TV Guide straight away; your media server gets the
     poster, age rating, description and IMDb rating with the next build.
@@ -368,7 +373,7 @@ update.
   The guide now fills the rest of the window exactly and scrolls inside
   itself.
 - TV Guide: the guide picker was the browser's own drop-down (system font,
-  white list, light-blue highlight). It is now a menu in EPGArr's style: the
+  white list, light-blue highlight). It is now a menu in EPGarr's style: the
   current guide is ticked, guides that are turned off are marked "off", and
   "+ Add guide…" opens the add dialog. Works with the keyboard too.
 - TV Guide: a guide that is built but has no programmes from today on no longer
@@ -404,7 +409,7 @@ update.
 - **Work cut short by a shutdown starts again by itself.** If the container is
   stopped, restarted or the server loses power while something is running:
   - a task started from the pages (a guide build, *Build all*, a source test)
-    is started again when EPGArr comes back ("Resuming … which was cut short"
+    is started again when EPGarr comes back ("Resuming … which was cut short"
     in `docker logs epgarr`);
   - a scheduled guide build that was cut short is built again straight away
     instead of waiting for its next rebuild time;
@@ -412,7 +417,7 @@ update.
     worked; they keep everything looked up so far).
   A task you cancel or pause yourself stays stopped.
 - `docker stop` now reaches every process in the container, so a running build
-  or lookup saves what it has before it stops (tini `-g`), and EPGArr waits a
+  or lookup saves what it has before it stops (tini `-g`), and EPGarr waits a
   few seconds for that before it exits.
 
 ### Fixed
@@ -442,7 +447,7 @@ update.
   release (tag `vX.Y.Z`) with its section as the release notes, made
   automatically when it reaches `main`. The image is also tagged with its
   version (`ghcr.io/toorone/epgarr:0.3.0`) besides `latest`.
-- The version (e.g. `EPGArr v0.3.0`) is shown at the bottom of the menu and
+- The version (e.g. `EPGarr v0.3.0`) is shown at the bottom of the menu and
   links to this changelog. When GitHub has a newer version it lights up green
   with "v… available". The check runs every 6 hours and can be turned off in
   Settings › Advanced ("Check GitHub for new versions"); it only fetches the
@@ -457,7 +462,7 @@ update.
   `ghcr.io/toorone/epgarr:latest` (and a tag per commit) on every push to `main`.
 
 ### Removed
-- Everything kept only for upgrading old installs (EPGArr starts fresh from
+- Everything kept only for upgrading old installs (EPGarr starts fresh from
   the published image): the redirects from the old `.php` addresses, the
   one-time import of `config.toml` / `channels.toml`, the `admin.json`
   single-password login, and the README section on moving an old install over.
@@ -533,7 +538,7 @@ update.
 ## 0.1.2 — 2026-11-27: Docker only, GitHub
 
 ### Added
-- `Dockerfile`, `docker-compose.yml` and `docker/entrypoint.sh`: EPGArr runs as
+- `Dockerfile`, `docker-compose.yml` and `docker/entrypoint.sh`: EPGarr runs as
   a single container with all data in the `/data` volume.
 - GitHub build check (`.github/workflows/build.yml`): builds and tests the
   program and builds the Docker image on every push.
@@ -565,7 +570,7 @@ update.
 
 ## 0.1.0 — 2026-11-26: first snapshot
 
-The state of EPGArr when version history started.
+The state of EPGarr when version history started.
 
 - Several guides, each with its own XMLTV source, days to keep, rebuild
   interval and logo country; drag-and-drop order; `.xml` and `.xml.gz` per
@@ -582,4 +587,4 @@ The state of EPGArr when version history started.
 - Dashboard with coverage and Recent Builds (full stats per run).
 - Users with username and password; only the login page is visible until you
   log in.
-- Renamed to EPGArr, with its own icon.
+- Renamed to EPGarr, with its own icon.

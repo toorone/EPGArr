@@ -1,4 +1,4 @@
-/* EPGArr Settings page script. */
+/* EPGarr Settings page script. */
     (function () {
       var form = document.getElementById('settings-form');
       var tabs = form.querySelectorAll('.set-tabs a[data-tab]');
