@@ -814,6 +814,242 @@ fn tmdb_key_for(p: &xmltv::ProgInfo, overrides: &ChannelsFile, rules: &Rules, ma
     tmdb::make_key(title, p.date.as_deref(), p.is_tv)
 }
 
+/// What a programme needs, decided from the programme alone. Both readings of the
+/// source ask this, so nothing has to be remembered for each programme.
+struct Chooser<'a> {
+    overrides: &'a ChannelsFile,
+    rules: &'a Rules,
+    manual_titles: &'a HashSet<String>,
+    horizon: Option<i64>,
+    sportsdb: bool,
+}
+
+#[derive(Default)]
+struct Needs {
+    /// Starts after the days to keep.
+    drop: bool,
+    start: Option<i64>,
+    key: Option<LookupKey>,
+    /// TheSportsDB event query for a sports match without a poster ("Arsenal_vs_Chelsea").
+    sports: Option<String>,
+}
+
+impl Chooser<'_> {
+    fn needs(&self, p: &xmltv::ProgInfo) -> Needs {
+        let mut n = Needs { start: timeutil::parse_xmltv_time(&p.start), ..Default::default() };
+        if let (Some(h), Some(start)) = (self.horizon, n.start) {
+            if start > h {
+                n.drop = true;
+                return n;
+            }
+        }
+        n.key = tmdb_key_for(p, self.overrides, self.rules, self.manual_titles);
+        if self.sportsdb && n.key.is_none() && !p.has_icon {
+            if let (Some(t), Some(q)) = (p.title.as_deref(), p.title.as_deref().and_then(sportsdb::event_query)) {
+                let g = groups::choose_group(
+                    &GroupInput {
+                        override_group: override_group(self.overrides, &p.channel),
+                        categories: &p.categories,
+                        tmdb: None,
+                        title: t,
+                        is_tv: p.is_tv,
+                    },
+                    self.rules,
+                );
+                if g.as_deref() == Some("Sports") {
+                    n.sports = Some(q);
+                }
+            }
+        }
+        n
+    }
+}
+
+/// What was added to the programmes.
+#[derive(Default)]
+struct Added {
+    posters: usize,
+    ratings: usize,
+    descs: usize,
+    cats: usize,
+    cats_by_group: BTreeMap<String, usize>,
+    imdb: usize,
+    posters_tvmaze: usize,
+    posters_sportsdb: usize,
+}
+
+/// Plans what to add to each programme, from the lookups done before.
+struct Planner<'a> {
+    choose: &'a Chooser<'a>,
+    cache: &'a TmdbCache,
+    tvm: &'a tvmaze::Cache,
+    sdb: &'a sportsdb::Cache,
+    imdb: &'a HashMap<String, (f64, i64)>,
+    imdb_min_votes: i64,
+    added: Added,
+}
+
+impl Planner<'_> {
+    /// The plan for one programme and its group (for colour coding on the TV Guide page).
+    fn plan(&mut self, p: &xmltv::ProgInfo) -> (ProgPlan, Option<String>, Option<i64>) {
+        let needs = self.choose.needs(p);
+        let mut plan = ProgPlan { drop: needs.drop, ..Default::default() };
+        if plan.drop {
+            return (plan, None, needs.start);
+        }
+        let key = needs.key.as_ref();
+        let a = &mut self.added;
+        let info: Option<&TmdbInfo> = key.and_then(|k| self.cache.get(&k.key)).filter(|i| i.found);
+        if let Some(info) = info {
+            if !p.has_star {
+                if let Some(&(r, votes)) = info.imdb_id.as_deref().and_then(|id| self.imdb.get(id)) {
+                    if votes >= self.imdb_min_votes {
+                        plan.star = Some(("IMDb".to_string(), imdb::star_value(r)));
+                        a.imdb += 1;
+                    }
+                }
+            }
+            // The poster of a match made by hand wins, even over the source's own.
+            let by_hand = key.is_some_and(|k| self.choose.manual_titles.contains(&k.norm));
+            if !p.has_icon || by_hand {
+                if let Some(u) = info.poster_url() {
+                    plan.icon = Some(u);
+                    plan.replace_icon = by_hand;
+                    a.posters += 1;
+                }
+            }
+            if !p.has_rating {
+                if let Some(c) = &info.certification {
+                    plan.rating = Some((info.rating_system().to_string(), c.clone()));
+                    a.ratings += 1;
+                }
+            }
+            if !p.has_desc {
+                if let Some(o) = info.overview.as_deref() {
+                    let d = tmdb::short_desc(o, DESC_MAX_CHARS);
+                    if !d.is_empty() {
+                        plan.desc = Some(d);
+                        a.descs += 1;
+                    }
+                }
+            }
+        }
+        // TVmaze fills in series TMDB had nothing (or no poster) for.
+        let show = key.filter(|k| k.is_tv).and_then(|k| self.tvm.get(&k.norm)).filter(|s| s.found);
+        if let Some(s) = show {
+            if !p.has_icon && plan.icon.is_none() {
+                if let Some(u) = s.poster.as_ref().filter(|u| source::is_web_link(u)) {
+                    plan.icon = Some(u.clone());
+                    a.posters += 1;
+                    a.posters_tvmaze += 1;
+                }
+            }
+            if !p.has_desc && plan.desc.is_none() {
+                if let Some(d) = s.summary.as_deref().map(|d| tmdb::short_desc(d, DESC_MAX_CHARS)).filter(|d| !d.is_empty()) {
+                    plan.desc = Some(d);
+                    a.descs += 1;
+                }
+            }
+        }
+        // TheSportsDB poster for a sports match.
+        if let Some(u) = needs.sports.as_deref().and_then(|q| self.sdb.poster(q)).filter(|u| source::is_web_link(u)) {
+            if !p.has_icon && plan.icon.is_none() {
+                plan.icon = Some(u.to_string());
+                a.posters += 1;
+                a.posters_sportsdb += 1;
+            }
+        }
+        let group = groups::choose_group(
+            &GroupInput {
+                override_group: override_group(self.choose.overrides, &p.channel),
+                categories: &p.categories,
+                tmdb: info,
+                title: p.title.as_deref().unwrap_or(""),
+                is_tv: p.is_tv,
+            },
+            self.choose.rules,
+        );
+        if let Some(g) = &group {
+            if groups::needs_category(g, &p.categories) {
+                plan.category = Some(g.clone());
+                a.cats += 1;
+                *a.cats_by_group.entry(g.clone()).or_insert(0) += 1;
+            }
+        }
+        (plan, group, needs.start)
+    }
+}
+
+/// Read the source again, plan every programme, put it in the spool file (for the TV
+/// Guide page) and send the plan on to the writer.
+fn plan_all(
+    feed: &source::Feed,
+    planner: &mut Planner,
+    pos: &HashMap<&str, usize>,
+    mut spool: Option<&mut db::Spool>,
+    plans: std::sync::mpsc::SyncSender<ProgPlan>,
+) -> Result<()> {
+    let mut scan = xmltv::Scanner::new(feed.open()?);
+    while let Some(item) = scan.next()? {
+        let xmltv::Item::Programme(p) = item else { continue };
+        let (plan, group, start) = planner.plan(&p);
+        if let (Some(spool), false, Some(&channel), Some(start)) = (spool.as_deref_mut(), plan.drop, pos.get(p.channel.as_str()), start) {
+            spool.add(&db::GuideProgramme {
+                channel,
+                start,
+                // 0 = unknown for now; filled in later from the next programme.
+                stop: timeutil::parse_xmltv_time(&p.stop).filter(|&s| s > start).unwrap_or(0),
+                title: p.title.as_deref().unwrap_or(""),
+                sub_title: p.sub_title.as_deref(),
+                episode: p.episode.as_deref(),
+                desc: p.desc.as_deref().or(plan.desc.as_deref()),
+                icon: if plan.replace_icon { plan.icon.as_deref() } else { p.icon.as_deref().or(plan.icon.as_deref()) },
+                rating: p.rating.as_deref().or(plan.rating.as_ref().map(|(_, v)| v.as_str())),
+                categories: &p.categories,
+                extra_category: plan.category.as_deref(),
+                group: group.as_deref(),
+                star: plan.star.as_ref().map(|(_, v)| v.as_str()),
+            })?;
+        }
+        if plans.send(plan).is_err() {
+            // The writer stopped (it says why).
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Write the guide into `out`, one programme at a time: one thread reads and plans, this one writes.
+fn write_guide<T: std::io::Write>(
+    feed: &source::Feed,
+    channel_logo: &HashMap<String, String>,
+    planner: &mut Planner,
+    pos: &HashMap<&str, usize>,
+    spool: Option<&mut db::Spool>,
+    out: T,
+) -> Result<T> {
+    let input = feed.open()?;
+    std::thread::scope(|sc| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<ProgPlan>(512);
+        let reader = sc.spawn(move || plan_all(feed, planner, pos, spool, tx));
+        let mut n = 0u32;
+        let next = move || {
+            n = n.wrapping_add(1);
+            if n % 2048 == 0 {
+                check_cancel()?;
+            }
+            Ok(Some(rx.recv().context("planning the programmes stopped")?))
+        };
+        let written = xmltv::rewrite_into(input, channel_logo, next, out);
+        // (`next` and with it `rx` is gone now, so the reader cannot wait for us.)
+        match reader.join() {
+            Ok(Ok(())) => written,
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(anyhow::anyhow!("planning the programmes failed")),
+        }
+    })
+}
+
 /// Programmes that ended longer ago than this are left out of the guide tables.
 const GUIDE_KEEP_PAST_SECS: i64 = 86_400;
 /// Length used when a programme has no usable stop time and nothing follows it.
@@ -824,80 +1060,28 @@ const GUIDE_DEFAULT_SECS: i64 = 1_800;
 fn store_guide(
     conn: &Connection,
     guide_id: i64,
-    scan: &xmltv::Scan,
+    channels: &[&xmltv::ChannelInfo],
     channel_logo: &HashMap<String, String>,
     overrides: &ChannelsFile,
-    plans: &[ProgPlan],
-    prog_groups: &[Option<String>],
+    spool: &mut db::Spool,
     now: i64,
 ) -> Result<(usize, usize)> {
-    let mut pos: HashMap<&str, usize> = HashMap::new();
-    let mut chans: Vec<db::GuideChannel> = Vec::new();
-    for ch in &scan.channels {
-        if ch.id.is_empty() || pos.contains_key(ch.id.as_str()) {
-            continue;
-        }
-        pos.insert(ch.id.as_str(), chans.len());
-        // channel_logo holds logos for channels without one, and custom logos that replace the feed's.
-        let logo = channel_logo.get(&ch.id).map(String::as_str).or(ch.icon.as_deref());
-        let name = ch.names.first().map(String::as_str).unwrap_or(ch.id.as_str());
-        chans.push(db::GuideChannel { id: &ch.id, name, logo, group: None });
-    }
-
-    let mut progs: Vec<db::GuideProgramme> = Vec::new();
-    for ((p, plan), group) in scan.programmes.iter().zip(plans).zip(prog_groups) {
-        if plan.drop {
-            continue;
-        }
-        let (Some(&channel), Some(start)) = (pos.get(p.channel.as_str()), timeutil::parse_xmltv_time(&p.start)) else {
-            continue;
-        };
-        // 0 = unknown for now; filled in below from the next programme.
-        let stop = timeutil::parse_xmltv_time(&p.stop).filter(|&s| s > start).unwrap_or(0);
-        progs.push(db::GuideProgramme {
-            channel,
-            start,
-            stop,
-            title: p.title.as_deref().unwrap_or(""),
-            sub_title: p.sub_title.as_deref(),
-            episode: p.episode.as_deref(),
-            desc: p.desc.as_deref().or(plan.desc.as_deref()),
-            icon: if plan.replace_icon { plan.icon.as_deref() } else { p.icon.as_deref().or(plan.icon.as_deref()) },
-            rating: p.rating.as_deref().or(plan.rating.as_ref().map(|(_, v)| v.as_str())),
-            categories: &p.categories,
-            extra_category: plan.category.as_deref(),
-            group: group.as_deref(),
-            star: plan.star.as_ref().map(|(_, v)| v.as_str()),
-        });
-    }
-    progs.sort_by_key(|p| (p.channel, p.start));
-    for i in 0..progs.len() {
-        if progs[i].stop == 0 {
-            let next = progs
-                .get(i + 1)
-                .filter(|n| n.channel == progs[i].channel && n.start > progs[i].start)
-                .map(|n| n.start);
-            progs[i].stop = next.unwrap_or(progs[i].start + GUIDE_DEFAULT_SECS);
-        }
-    }
-    progs.retain(|p| p.stop > now - GUIDE_KEEP_PAST_SECS);
-
+    spool.finish(GUIDE_DEFAULT_SECS, now - GUIDE_KEEP_PAST_SECS)?;
     // Channel group: the override, else the group most of its programmes have.
-    let mut counts: Vec<HashMap<&str, usize>> = vec![HashMap::new(); chans.len()];
-    for p in &progs {
-        if let Some(g) = p.group {
-            *counts[p.channel].entry(g).or_insert(0) += 1;
-        }
-    }
-    for (c, n) in chans.iter_mut().zip(&counts) {
-        c.group = override_group(overrides, c.id).map(groups::canonical_group).or_else(|| {
-            n.iter()
-                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
-                .map(|(g, _)| g.to_string())
-        });
-    }
-    db::replace_guide(conn, guide_id, &chans, &progs)?;
-    Ok((chans.len(), progs.len()))
+    let mut groups_of = spool.channel_groups()?;
+    let chans: Vec<db::GuideChannel> = channels
+        .iter()
+        .enumerate()
+        .map(|(i, ch)| db::GuideChannel {
+            id: &ch.id,
+            name: ch.names.first().map(String::as_str).unwrap_or(ch.id.as_str()),
+            // channel_logo holds logos for channels without one, and custom logos that replace the feed's.
+            logo: channel_logo.get(&ch.id).map(String::as_str).or(ch.icon.as_deref()),
+            group: override_group(overrides, &ch.id).map(groups::canonical_group).or_else(|| groups_of.remove(&i)),
+        })
+        .collect();
+    let n = db::replace_guide(conn, guide_id, &chans, spool)?;
+    Ok((chans.len(), n))
 }
 
 async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, started: Instant) -> Result<Status> {
@@ -914,22 +1098,75 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
 
     // 1. Source
     println!("Fetching the guide source...");
-    let raw = tokio::select! {
+    let feed = tokio::select! {
         r = source::fetch(&source_client, &cfg.source_url, &cfg.base_dir, cfg.allow_lan_sources) => r?,
         _ = cancel_requested() => return Err(Cancelled.into()),
     };
-    let was_gzip = source::is_gzip(&raw);
-    let xml = source::decode(raw)?;
-    println!("Source: {} bytes{}", xml.len(), if was_gzip { " after gunzip" } else { "" });
-    let scan = xmltv::scan(&xml)?;
-    println!("Parsed {} channels and {} programmes", scan.channels.len(), scan.programmes.len());
-    if scan.channels.is_empty() && scan.programmes.is_empty() {
-        bail!("the source has no <channel> or <programme> elements; is it really XMLTV?");
-    }
-
     check_cancel()?;
     let overrides = db::channel_overrides(conn)?;
     let rules = Rules::load(&cfg.rules_file)?;
+
+    // First reading: the channels, and which titles need a lookup. The source is read from its
+    // file as a stream and nothing is kept for each programme, so a guide may have millions of them.
+    let now = timeutil::now_unix();
+    let manual_titles = tmdb::manual_titles(conn);
+    let choose = Chooser {
+        overrides: &overrides,
+        rules: &rules,
+        manual_titles: &manual_titles,
+        horizon: cfg.days.map(|d| now + i64::from(d) * 86_400),
+        sportsdb: cfg.sportsdb,
+    };
+    let mut channels: Vec<xmltv::ChannelInfo> = Vec::new();
+    let (mut programmes, mut dropped) = (0usize, 0usize);
+    let mut wanted: HashMap<String, LookupKey> = HashMap::new();
+    let mut sports_first: HashMap<String, i64> = HashMap::new();
+    // Earliest start per lookup key, so the soonest-airing titles go first.
+    let mut first_start: HashMap<String, i64> = HashMap::new();
+    let mut skipped_titles: HashSet<String> = HashSet::new();
+    let mut scan = xmltv::Scanner::new(feed.open()?);
+    while let Some(item) = scan.next()? {
+        let p = match item {
+            xmltv::Item::Channel(c) => {
+                channels.push(c);
+                continue;
+            }
+            xmltv::Item::Programme(p) => p,
+        };
+        programmes += 1;
+        if programmes % 4096 == 0 {
+            check_cancel()?;
+        }
+        let n = choose.needs(&p);
+        if n.drop {
+            dropped += 1;
+            continue;
+        }
+        let at = n.start.unwrap_or(i64::MAX);
+        if let Some(q) = n.sports {
+            sports_first.entry(q).and_modify(|e| *e = (*e).min(at)).or_insert(at);
+        }
+        if let Some(k) = n.key {
+            match first_start.get_mut(&k.key) {
+                Some(e) => *e = (*e).min(at),
+                None => {
+                    first_start.insert(k.key.clone(), at);
+                    wanted.insert(k.key.clone(), k);
+                }
+            }
+        } else if let Some(t) = p.title.as_deref() {
+            if !(p.has_icon && p.has_rating) {
+                skipped_titles.insert(groups::normalize_words(t));
+            }
+        }
+    }
+    drop(scan);
+    println!("Source: {} bytes{}", feed.unpacked(), if feed.gzip { " after gunzip" } else { "" });
+    println!("Parsed {} channels and {programmes} programmes", channels.len());
+    if channels.is_empty() && programmes == 0 {
+        bail!("the source has no <channel> or <programme> elements; is it really XMLTV?");
+    }
+    check_cancel()?;
 
     // 2. Channel logos
     let logo_index = if cfg.logo_source == LogoSource::IptvOrg {
@@ -963,8 +1200,8 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     // Priority: the feed's own logo (never replaced), an override, tv-logos, then iptv-org.
     let (mut logos_detected, mut logos_inserted) = (0usize, 0usize);
     let (mut logos_from_overrides, mut logos_from_tvlogos, mut logos_from_iptv) = (0usize, 0usize, 0usize);
-    let mut logo_sources: Vec<(String, &'static str)> = Vec::with_capacity(scan.channels.len());
-    for ch in &scan.channels {
+    let mut logo_sources: Vec<(String, &'static str)> = Vec::with_capacity(channels.len());
+    for ch in &channels {
         // A logo set from the TV Guide page (stored under logos/custom/) wins even over the feed's own.
         if let Some(url) = override_logo(&overrides, &ch.id).filter(|u| u.contains("/logos/custom/")) {
             channel_logo.insert(ch.id.clone(), url);
@@ -1008,69 +1245,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         missing.len()
     );
 
-    // 3. Which programmes need TMDB?
-    let now = timeutil::now_unix();
-    let horizon = cfg.days.map(|d| now + i64::from(d) * 86_400);
-    let mut dropped = 0usize;
-    let mut plans: Vec<ProgPlan> = Vec::with_capacity(scan.programmes.len());
-    let mut prog_keys: Vec<Option<String>> = Vec::with_capacity(scan.programmes.len());
-    // TheSportsDB event query for sports matches without a poster ("Arsenal_vs_Chelsea").
-    let mut prog_sports: Vec<Option<String>> = Vec::with_capacity(scan.programmes.len());
-    let mut wanted: HashMap<String, LookupKey> = HashMap::new();
-    let mut sports_first: HashMap<String, i64> = HashMap::new();
-    // Earliest start per lookup key, so the soonest-airing titles go first.
-    let mut first_start: HashMap<String, i64> = HashMap::new();
-    let mut skipped_titles: HashSet<String> = HashSet::new();
-    let manual_titles = tmdb::manual_titles(conn);
-    for p in &scan.programmes {
-        let mut plan = ProgPlan::default();
-        let start_at = timeutil::parse_xmltv_time(&p.start);
-        if let (Some(h), Some(start)) = (horizon, start_at) {
-            if start > h {
-                plan.drop = true;
-                dropped += 1;
-            }
-        }
-        let mut key = None;
-        if !plan.drop {
-            if let Some(k) = tmdb_key_for(p, &overrides, &rules, &manual_titles) {
-                key = Some(k.key.clone());
-                let s = start_at.unwrap_or(i64::MAX);
-                first_start.entry(k.key.clone()).and_modify(|e| *e = (*e).min(s)).or_insert(s);
-                wanted.entry(k.key.clone()).or_insert(k);
-            } else if let Some(t) = p.title.as_deref() {
-                if !(p.has_icon && p.has_rating) {
-                    skipped_titles.insert(groups::normalize_words(t));
-                }
-            }
-        }
-        let mut sq = None;
-        if cfg.sportsdb && !plan.drop && key.is_none() && !p.has_icon {
-            if let (Some(t), Some(q)) = (p.title.as_deref(), p.title.as_deref().and_then(sportsdb::event_query)) {
-                let g = groups::choose_group(
-                    &GroupInput {
-                        override_group: override_group(&overrides, &p.channel),
-                        categories: &p.categories,
-                        tmdb: None,
-                        title: t,
-                        is_tv: p.is_tv,
-                    },
-                    &rules,
-                );
-                if g.as_deref() == Some("Sports") {
-                    sq = Some(q);
-                }
-            }
-        }
-        if let Some(q) = &sq {
-            let t = start_at.unwrap_or(i64::MAX);
-            sports_first.entry(q.clone()).and_modify(|e: &mut i64| *e = (*e).min(t)).or_insert(t);
-        }
-        prog_sports.push(sq);
-        plans.push(plan);
-        prog_keys.push(key);
-    }
-
+    // 3. Titles for the lookups
     // The background lookups work from this list instead of reading the source again.
     if !opts.dry_run {
         if let Err(e) = db::set_sports_wanted(conn, target.id, &sports_first) {
@@ -1219,8 +1394,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     let sdb = sportsdb::Cache::load(conn)?;
     let sportsdb_pending = {
         let now_i = timeutil::now_unix();
-        let todo: HashSet<&String> = prog_sports.iter().flatten().filter(|q| !sdb.is_fresh(q, now_i)).collect();
-        todo.len()
+        sports_first.keys().filter(|q| !sdb.is_fresh(q, now_i)).count()
     };
     if sportsdb_pending > 0 {
         println!("TheSportsDB: {sportsdb_pending} matches left for the background lookups");
@@ -1228,120 +1402,31 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     // The TMDB results are saved above, so stopping here loses nothing.
     check_cancel()?;
 
-    // 5. Plan the additions
-    let (mut posters, mut ratings, mut descs, mut cats_added) = (0usize, 0usize, 0usize, 0usize);
-    let mut cats_by_group: BTreeMap<String, usize> = BTreeMap::new();
-    let mut imdb_added = 0usize;
-    let mut posters_tvmaze = 0usize;
-    let mut posters_sportsdb = 0usize;
-    // The group of each programme, for colour coding on the guide page.
-    let mut prog_groups: Vec<Option<String>> = vec![None; scan.programmes.len()];
-    for ((((p, plan), key), pg), sq) in scan
-        .programmes
-        .iter()
-        .zip(plans.iter_mut())
-        .zip(prog_keys.iter())
-        .zip(prog_groups.iter_mut())
-        .zip(prog_sports.iter())
-    {
-        if plan.drop {
-            continue;
+    // 5. Plan the additions and write, one programme at a time
+    let mut planner = Planner {
+        choose: &choose,
+        cache: &cache,
+        tvm: &tvm,
+        sdb: &sdb,
+        imdb: &imdb_map,
+        imdb_min_votes: i64::from(cfg.imdb_min_votes),
+        added: Added::default(),
+    };
+    // The channels of the TV Guide page, by position (each id once).
+    let mut pos: HashMap<&str, usize> = HashMap::new();
+    let mut guide_channels: Vec<&xmltv::ChannelInfo> = Vec::new();
+    for ch in &channels {
+        if !ch.id.is_empty() && !pos.contains_key(ch.id.as_str()) {
+            pos.insert(&ch.id, guide_channels.len());
+            guide_channels.push(ch);
         }
-        let info: Option<&TmdbInfo> = key.as_deref().and_then(|k| cache.get(k)).filter(|i| i.found);
-        if let Some(info) = info {
-            if !p.has_star {
-                if let Some(&(r, votes)) = info.imdb_id.as_deref().and_then(|id| imdb_map.get(id)) {
-                    if votes >= i64::from(cfg.imdb_min_votes) {
-                        plan.star = Some(("IMDb".to_string(), imdb::star_value(r)));
-                        imdb_added += 1;
-                    }
-                }
-            }
-            // The poster of a match made by hand wins, even over the source's own.
-            let by_hand = key.as_deref().and_then(|k| k.split('|').next()).is_some_and(|norm| manual_titles.contains(norm));
-            if !p.has_icon || by_hand {
-                if let Some(u) = info.poster_url() {
-                    plan.icon = Some(u);
-                    plan.replace_icon = by_hand;
-                    posters += 1;
-                }
-            }
-            if !p.has_rating {
-                if let Some(c) = &info.certification {
-                    plan.rating = Some((info.rating_system().to_string(), c.clone()));
-                    ratings += 1;
-                }
-            }
-            if !p.has_desc {
-                if let Some(o) = info.overview.as_deref() {
-                    let d = tmdb::short_desc(o, DESC_MAX_CHARS);
-                    if !d.is_empty() {
-                        plan.desc = Some(d);
-                        descs += 1;
-                    }
-                }
-            }
-        }
-        // TVmaze fills in series TMDB had nothing (or no poster) for.
-        let show = key
-            .as_deref()
-            .and_then(|k| wanted.get(k))
-            .filter(|k| k.is_tv)
-            .and_then(|k| tvm.get(&k.norm))
-            .filter(|s| s.found);
-        if let Some(s) = show {
-            if !p.has_icon && plan.icon.is_none() {
-                if let Some(u) = s.poster.as_ref().filter(|u| source::is_web_link(u)) {
-                    plan.icon = Some(u.clone());
-                    posters += 1;
-                    posters_tvmaze += 1;
-                }
-            }
-            if !p.has_desc && plan.desc.is_none() {
-                if let Some(d) = s.summary.as_deref().map(|d| tmdb::short_desc(d, DESC_MAX_CHARS)).filter(|d| !d.is_empty()) {
-                    plan.desc = Some(d);
-                    descs += 1;
-                }
-            }
-        }
-        // TheSportsDB poster for a sports match.
-        if let Some(u) = sq.as_deref().and_then(|q| sdb.poster(q)).filter(|u| source::is_web_link(u)) {
-            if !p.has_icon && plan.icon.is_none() {
-                plan.icon = Some(u.to_string());
-                posters += 1;
-                posters_sportsdb += 1;
-            }
-        }
-        let group = groups::choose_group(
-            &GroupInput {
-                override_group: override_group(&overrides, &p.channel),
-                categories: &p.categories,
-                tmdb: info,
-                title: p.title.as_deref().unwrap_or(""),
-                is_tv: p.is_tv,
-            },
-            &rules,
-        );
-        if let Some(g) = &group {
-            if groups::needs_category(g, &p.categories) {
-                plan.category = Some(g.clone());
-                cats_added += 1;
-                *cats_by_group.entry(g.clone()).or_insert(0) += 1;
-            }
-        }
-        *pg = group;
     }
-
-    // 6. Write
-    println!(
-        "Added {posters} posters, {ratings} ratings, {imdb_added} IMDb ratings, {descs} descriptions, {cats_added} categories; dropped {dropped} programmes"
-    );
     let built = timeutil::format_utc(now);
     check_cancel()?;
     let xml_bytes: usize;
     let gz_bytes: usize;
     if opts.dry_run {
-        xml_bytes = xmltv::rewrite_into(&xml, &channel_logo, &plans, output::Counter::default())?.bytes;
+        xml_bytes = write_guide(&feed, &channel_logo, &mut planner, &pos, None, output::Counter::default())?.bytes;
         gz_bytes = 0;
     } else {
         if let Some(dir) = target.xml.parent() {
@@ -1349,9 +1434,11 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         }
         // Straight to disk, gzipped on the way: a guide can be several GB, so it is never held in memory.
         let w = output::GuideWriter::open(&target.xml, &target.gz)?;
-        let w = xmltv::rewrite_into(&xml, &channel_logo, &plans, w)?;
-        drop(xml);
+        let mut spool = db::Spool::create(&cfg.base_dir)?;
+        let w = write_guide(&feed, &channel_logo, &mut planner, &pos, Some(&mut spool), w).and_then(|w| check_cancel().map(|()| w));
+        let w = w.inspect_err(|_| output::discard(&target.xml, &target.gz))?;
         let (xb, gb) = w.finish()?;
+        drop(feed);
         xml_bytes = xb;
         gz_bytes = gb;
         if let Err(e) = db::set_missing_logos(conn, target.id, &missing) {
@@ -1360,7 +1447,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         if let Err(e) = db::set_logo_sources(conn, target.id, &logo_sources) {
             errors.push(format!("saving where each logo came from: {e:#}"));
         }
-        match store_guide(conn, target.id, &scan, &channel_logo, &overrides, &plans, &prog_groups, now) {
+        match store_guide(conn, target.id, &guide_channels, &channel_logo, &overrides, &mut spool, now) {
             Ok((c, n)) => {
                 println!("Guide page tables: {c} channels, {n} programmes");
                 // What was changed in the TV Guide while this build ran is not lost from it.
@@ -1375,6 +1462,11 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         }
     }
 
+    let a = planner.added;
+    println!(
+        "Added {} posters, {} ratings, {} IMDb ratings, {} descriptions, {} categories; dropped {dropped} programmes",
+        a.posters, a.ratings, a.imdb, a.descs, a.cats
+    );
     let status = Status {
         guide: target.slug.clone(),
         ok: true,
@@ -1385,8 +1477,8 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         last_attempt: built,
         last_attempt_unix: now,
         duration_secs: (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
-        channels: scan.channels.len(),
-        programmes: scan.programmes.len() - dropped,
+        channels: channels.len(),
+        programmes: programmes - dropped,
         programmes_dropped: dropped,
         logos_detected,
         logos_inserted,
@@ -1394,10 +1486,10 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         logos_from_overrides,
         logos_from_tvlogos,
         logos_from_iptv,
-        posters_added: posters,
-        ratings_added: ratings,
-        descs_added: descs,
-        categories_added: cats_added,
+        posters_added: a.posters,
+        ratings_added: a.ratings,
+        descs_added: a.descs,
+        categories_added: a.cats,
         tmdb_titles: wanted.len(),
         tmdb_cache_hits: cache_hits,
         tmdb_lookups,
@@ -1405,12 +1497,12 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         tmdb_deferred,
         tmdb_not_found,
         tmdb_skipped: skipped_titles.len(),
-        categories_by_group: cats_by_group,
-        imdb_ratings_added: imdb_added,
-        posters_from_tvmaze: posters_tvmaze,
+        categories_by_group: a.cats_by_group,
+        imdb_ratings_added: a.imdb,
+        posters_from_tvmaze: a.posters_tvmaze,
         tvmaze_lookups,
         tvmaze_deferred,
-        posters_from_sportsdb: posters_sportsdb,
+        posters_from_sportsdb: a.posters_sportsdb,
         sportsdb_pending,
         xml_bytes,
         gz_bytes,

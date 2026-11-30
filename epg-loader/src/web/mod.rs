@@ -555,6 +555,8 @@ pub fn router(app: Shared) -> Router {
 /// Run the web server on `addr` until the process ends.
 pub async fn serve(app: Shared, addr: &str) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    // What a build that was killed left behind (nothing runs yet).
+    crate::source::remove_old_tmp(&app.data_dir.join("cache"), std::time::Duration::ZERO);
     // A task from the pages that was cut short by a shutdown starts again.
     jobs::resume(&app);
     // A cancel left over from before the shutdown must not stop anything now.

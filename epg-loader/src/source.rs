@@ -1,14 +1,17 @@
 //! Fetching the XMLTV source and undoing gzip.
 
 use anyhow::{anyhow, bail, Context, Result};
-use flate2::read::MultiGzDecoder;
-use std::io::Read;
+use flate2::bufread::MultiGzDecoder;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A source may be huge, but not endless.
-const MAX_DOWNLOAD: usize = 4 << 30;
+const MAX_DOWNLOAD: u64 = 4 << 30;
 const MAX_UNPACKED: u64 = 8 << 30;
 
 /// What a refused private address says.
@@ -170,29 +173,105 @@ pub fn is_gzip(bytes: &[u8]) -> bool {
     bytes.len() >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b
 }
 
-/// Gunzip if needed and strip a UTF-8 byte order mark.
-pub fn decode(bytes: Vec<u8>) -> Result<Vec<u8>> {
-    let mut out = if is_gzip(&bytes) {
-        // A small file can unpack to far more than fits: stop at a limit.
-        let mut d = MultiGzDecoder::new(&bytes[..]).take(MAX_UNPACKED + 1);
-        let mut out = Vec::with_capacity((bytes.len() * 8).min(1 << 30));
-        d.read_to_end(&mut out).context("decompressing gzipped source")?;
-        if out.len() as u64 > MAX_UNPACKED {
-            bail!("the source unpacks to more than {} GB", MAX_UNPACKED >> 30);
-        }
-        out
-    } else {
-        bytes
-    };
-    if out.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        out.drain(..3);
-    }
-    Ok(out)
+/// A source, kept in a temporary file (removed when this is dropped) and read as a
+/// stream, as often as needed: however large it is, it is never held in memory.
+pub struct Feed {
+    path: PathBuf,
+    pub gzip: bool,
+    /// Bytes downloaded.
+    pub size: u64,
+    /// Bytes read by the last complete reading (after gunzip).
+    unpacked: Arc<AtomicU64>,
 }
 
-/// Download an http(s) URL or read a local file. Error messages never include
+impl Drop for Feed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Counts what is read and stops at MAX_UNPACKED (a small file can unpack to far more).
+struct Limited<R> {
+    inner: R,
+    read: u64,
+    total: Arc<AtomicU64>,
+}
+
+impl<R: Read> Read for Limited<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read += n as u64;
+        if self.read > MAX_UNPACKED {
+            return Err(std::io::Error::other(format!("the source unpacks to more than {} GB", MAX_UNPACKED >> 30)));
+        }
+        if n == 0 {
+            self.total.store(self.read, Ordering::Relaxed);
+        }
+        Ok(n)
+    }
+}
+
+const READ_BUF: usize = 256 << 10;
+
+impl Feed {
+    /// Read it from the start, gunzipped and without a byte order mark.
+    pub fn open(&self) -> Result<Box<dyn BufRead + Send>> {
+        let f = File::open(&self.path).context("reading the downloaded source")?;
+        let f = BufReader::with_capacity(READ_BUF, f);
+        let raw: Box<dyn Read + Send> = if self.gzip { Box::new(MultiGzDecoder::new(f)) } else { Box::new(f) };
+        let mut r = BufReader::with_capacity(READ_BUF, Limited { inner: raw, read: 0, total: self.unpacked.clone() });
+        let head = r.fill_buf().context("decompressing gzipped source")?;
+        if head.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            r.consume(3);
+        }
+        Ok(Box::new(r))
+    }
+
+    /// How large it is after gunzip (known once it was read to the end).
+    pub fn unpacked(&self) -> u64 {
+        self.unpacked.load(Ordering::Relaxed)
+    }
+
+    fn new(path: PathBuf) -> Feed {
+        Feed { path, gzip: false, size: 0, unpacked: Arc::default() }
+    }
+
+    /// The file is complete: look at its first bytes.
+    fn ready(mut self) -> Result<Feed> {
+        let mut head = [0u8; 2];
+        let mut f = File::open(&self.path).context("reading the downloaded source")?;
+        self.size = f.metadata()?.len();
+        let n = f.read(&mut head)?;
+        self.gzip = is_gzip(&head[..n]);
+        Ok(self)
+    }
+}
+
+const TMP_PREFIX: &str = "source-";
+
+/// A new name in the cache folder. Files left behind by a build that was killed go first.
+fn tmp_file(data_dir: &Path) -> Result<PathBuf> {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let dir = data_dir.join("cache");
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    remove_old_tmp(&dir, Duration::from_secs(86_400));
+    Ok(dir.join(format!("{TMP_PREFIX}{}-{}.tmp", std::process::id(), N.fetch_add(1, Ordering::Relaxed))))
+}
+
+/// Remove temporary files older than `age` from the cache folder.
+pub fn remove_old_tmp(dir: &Path, age: Duration) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a >= age);
+        if old && name.ends_with(".tmp") && (name.starts_with(TMP_PREFIX) || name.starts_with(crate::db::SPOOL_PREFIX)) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Download an http(s) URL or copy a local file. Error messages never include
 /// the URL, because IPTV source URLs often carry a username and password.
-pub async fn fetch(client: &reqwest::Client, src: &str, data_dir: &Path, allow_lan: bool) -> Result<Vec<u8>> {
+pub async fn fetch(client: &reqwest::Client, src: &str, data_dir: &Path, allow_lan: bool) -> Result<Feed> {
     let lower = src.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         if !allow_lan && reqwest::Url::parse(src).is_ok_and(|u| names_private(&u)) {
@@ -203,14 +282,18 @@ pub async fn fetch(client: &reqwest::Client, src: &str, data_dir: &Path, allow_l
         if !status.is_success() {
             bail!("downloading source_url: HTTP {status}");
         }
-        let mut out = Vec::new();
+        let feed = Feed::new(tmp_file(data_dir)?);
+        let mut out = std::io::BufWriter::with_capacity(READ_BUF, File::create(&feed.path).context("saving the source in the data folder")?);
+        let mut size = 0u64;
         while let Some(chunk) = resp.chunk().await.map_err(why)? {
-            if out.len() + chunk.len() > MAX_DOWNLOAD {
+            size += chunk.len() as u64;
+            if size > MAX_DOWNLOAD {
                 bail!("the source is larger than {} GB", MAX_DOWNLOAD >> 30);
             }
-            out.extend_from_slice(&chunk);
+            out.write_all(&chunk).context("saving the source in the data folder")?;
         }
-        Ok(out)
+        out.into_inner().map_err(|e| anyhow!("saving the source in the data folder: {}", e.error()))?;
+        feed.ready()
     } else {
         if let Some(e) = check_path(src, data_dir) {
             bail!("{e}");
@@ -221,7 +304,10 @@ pub async fn fetch(client: &reqwest::Client, src: &str, data_dir: &Path, allow_l
         if !real.starts_with(&dir) || !real.is_file() {
             bail!("A file on the server must be in /data/sources.");
         }
-        tokio::fs::read(&real).await.with_context(|| format!("reading source file {}", real.display()))
+        // A copy, so that it cannot change while it is read several times.
+        let feed = Feed::new(tmp_file(data_dir)?);
+        tokio::fs::copy(&real, &feed.path).await.with_context(|| format!("reading source file {}", real.display()))?;
+        feed.ready()
     }
 }
 
@@ -294,8 +380,14 @@ mod tests {
         let url = format!("http://127.0.0.1:{end}/g.xml");
         let d = std::env::temp_dir();
         let (open, shut) = (client(true, t, t).unwrap(), client(false, t, t).unwrap());
-        assert_eq!(fetch(&open, &url, &d, true).await.unwrap(), b"<tv/>");
-        assert_eq!(fetch(&shut, &url, &d, false).await.unwrap_err().to_string(), LAN);
+        let d = d.join(format!("epgarr-lan-{}", std::process::id()));
+        let feed = fetch(&open, &url, &d, true).await.unwrap();
+        assert_eq!((text(&feed), feed.size, feed.unpacked()), ("<tv/>".to_string(), 5, 5));
+        let path = feed.path.clone();
+        assert!(path.exists());
+        drop(feed);
+        assert!(!path.exists(), "the temporary file is removed");
+        assert_eq!(fetch(&shut, &url, &d, false).await.err().unwrap().to_string(), LAN);
         // A name that leads to this machine.
         let err = shut.get(format!("http://localhost:{end}/")).send().await.unwrap_err();
         assert_eq!(why(err).to_string(), LAN);
@@ -322,27 +414,41 @@ mod tests {
         }
     }
 
-    #[test]
-    fn detects_plain_xml() {
-        assert!(!is_gzip(SAMPLE));
-        assert!(!is_gzip(b""));
-        assert!(!is_gzip(&[0x1f]));
-        assert_eq!(decode(SAMPLE.to_vec()).unwrap(), SAMPLE);
+    fn text(f: &Feed) -> String {
+        let mut t = String::new();
+        f.open().unwrap().read_to_string(&mut t).unwrap();
+        t
+    }
+
+    fn feed(name: &str, bytes: &[u8]) -> Feed {
+        let p = std::env::temp_dir().join(format!("epgarr-feed-{name}-{}", std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        Feed::new(p).ready().unwrap()
     }
 
     #[test]
-    fn detects_and_decodes_gzip() {
-        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-        enc.write_all(SAMPLE).unwrap();
-        let gz = enc.finish().unwrap();
-        assert!(is_gzip(&gz));
-        assert_eq!(decode(gz).unwrap(), SAMPLE);
-    }
-
-    #[test]
-    fn strips_bom() {
-        let mut v = vec![0xEF, 0xBB, 0xBF];
-        v.extend_from_slice(b"<tv/>");
-        assert_eq!(decode(v).unwrap(), b"<tv/>");
+    fn reads_plain_gzipped_and_bom_feeds_again_and_again() {
+        let sample = std::str::from_utf8(SAMPLE).unwrap();
+        let plain = feed("plain", SAMPLE);
+        assert!(!plain.gzip && !is_gzip(b"") && !is_gzip(&[0x1f]));
+        assert_eq!(text(&plain), sample);
+        let mut gz = Vec::new();
+        // Two gzip members, one after the other.
+        for part in [&SAMPLE[..40], &SAMPLE[40..]] {
+            let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(part).unwrap();
+            gz.extend(enc.finish().unwrap());
+        }
+        let g = feed("gz", &gz);
+        assert!(g.gzip);
+        assert_eq!(text(&g), sample);
+        assert_eq!(text(&g), sample);
+        assert_eq!(g.unpacked(), SAMPLE.len() as u64);
+        assert_eq!(text(&feed("bom", b"\xEF\xBB\xBF<tv/>")), "<tv/>");
+        assert_eq!(text(&feed("empty", b"")), "");
+        // Cut off in the middle.
+        let cut = feed("cut", &gz[..gz.len() / 3]);
+        let mut t = Vec::new();
+        assert!(cut.open().and_then(|mut r| Ok(r.read_to_end(&mut t)?)).is_err());
     }
 }

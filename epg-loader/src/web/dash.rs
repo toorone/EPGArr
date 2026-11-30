@@ -1,9 +1,9 @@
 //! The Dashboard (/): overall tiles, one row per guide, recent builds.
 
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::Response;
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -83,7 +83,7 @@ pub const TMDB_KEY_URL: &str = "https://www.themoviedb.org/settings/api?language
 /// Where you get your own TheSportsDB key.
 pub const SPORTSDB_KEY_URL: &str = "https://www.thesportsdb.com/pricing";
 
-pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+pub async fn page_get(State(app): State<Shared>, headers: HeaderMap) -> Response {
     let ctx = app.ctx(&headers);
     if ctx.user.is_none() {
         return auth::login_page(&app, &ctx, "./");
@@ -111,7 +111,6 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
     let cov = coverage(&app, &conn);
     let now_building = super::common::building_now(&app);
     let hours = default_hours(&app);
-    let show_all = q.contains_key("history");
 
     // Logo sources for the Logos tile's tooltip.
     let mut src: HashMap<String, i64> = HashMap::new();
@@ -130,9 +129,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
 
     let on = guides.iter().filter(|g| g.enabled).count() as i64;
     let tiles = format!(
-        r#"<section class="tiles tiles-5" data-live="tiles"><div class="tile"><div class="label">Guides</div><div class="value">{g}</div><div class="note">{on} on</div></div><div class="tile"><div class="label">Channels</div><div class="value">{c}</div><div class="note">across all guides</div></div><div class="tile"><div class="label">Programmes</div><div class="value">{p}</div><div class="note">across all guides</div></div><div class="tile" title="{at}"><div class="label">Artwork</div><div class="value">{ap}</div><div class="note">programmes with a poster</div></div><div class="tile" title="{lt}"><div class="label">Logos</div><div class="value">{lp}</div><div class="note">channels with a logo</div></div></section>"#,
+        r#"<section class="stat-bar" data-live="tiles"><span><b>{g}</b> guides{on}</span><span title="Across all guides"><b>{c}</b> channels</span><span title="Across all guides"><b>{p}</b> programmes</span><span title="{at}"><b>{ap}</b> with a poster</span><span title="{lt}"><b>{lp}</b> with a logo</span></section>"#,
         g = num(guides.len() as i64),
-        on = num(on),
+        on = if on == guides.len() as i64 { String::new() } else { format!(" ({} on)", num(on)) },
         c = num(cov.chans),
         p = num(cov.progs),
         at = esc(&format!("{} of {} programmes have a poster", num(cov.posters), num(cov.progs))),
@@ -165,9 +164,9 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         ));
     }
 
-    let history = history_card(&conn, &guides, show_all);
+    let history = history_card(&conn, &guides);
     let body = format!(
-        r#"{setup}{tiles}<div class="card"><div class="hero-head"><h2>{list}Your guides</h2><a href="guides">Manage guides</a></div><p class="hint mb08">Add a guide's address as an XMLTV guide source in your media server (Emby, Plex, Jellyfin or any XMLTV client).</p><div class="guide-rows" data-live-order>{rows}</div></div>{history}{sig}<script src="assets/page-dashboard.js?v={v}"></script>"#,
+        r#"{tiles}{setup}<div class="card"><div class="hero-head"><h2>{list}Your guides</h2><a href="guides">Manage guides</a></div><p class="hint mb08">Add a guide's address as an XMLTV guide source in your media server (Emby, Plex, Jellyfin or any XMLTV client).</p><div class="guide-rows" data-live-order>{rows}</div></div>{history}{sig}<script src="assets/page-dashboard.js?v={v}"></script>"#,
         list = icon("list"),
         sig = live_sig((guides.iter().map(|g| (g.id, &g.name, &g.slug, g.enabled)).collect::<std::collections::BTreeSet<_>>(), !setup.is_empty())),
         v = env!("CARGO_PKG_VERSION"),
@@ -184,40 +183,40 @@ fn delta(now: Option<i64>, before: Option<i64>) -> String {
     }
 }
 
-fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> String {
-    let names: HashMap<i64, &str> = guides.iter().map(|g| (g.id, g.name.as_str())).collect();
+/// The last build of each guide, one line per guide. The numbers are those of its
+/// last successful build: the guide that is in use.
+fn history_card(conn: &Connection, guides: &[db::Guide]) -> String {
     let several = guides.len() > 1;
-    let limit = if show_all { 50 } else { 5 };
     let mut rows = String::new();
     let mut count = 0;
-    if let Ok(mut st) = conn.prepare(
-        "SELECT r.id, r.guide_id, r.started_at, r.finished_at, r.ok, r.duration_secs, r.channels, r.programmes, r.posters_added, r.ratings_added,
-                r.errors_total, r.error, r.summary, p.channels, p.programmes, p.posters_added, p.summary
+    let st = conn.prepare(
+        "SELECT r.id, r.started_at, r.finished_at, r.ok, r.duration_secs, r.error,
+                o.id, o.started_at, o.channels, o.programmes, o.posters_added, o.ratings_added, o.errors_total, o.summary,
+                p.channels, p.programmes, p.posters_added, p.summary
          FROM runs r
-         LEFT JOIN runs p ON p.id = (SELECT MAX(x.id) FROM runs x WHERE x.guide_id = r.guide_id AND x.ok = 1 AND x.id < r.id)
-         ORDER BY r.id DESC LIMIT ?1",
-    ) {
-        let it = st.query_map(params![limit], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, Option<i64>>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-                r.get::<_, Option<bool>>(4)?,
-                r.get::<_, Option<f64>>(5)?,
-                r.get::<_, Option<i64>>(6)?,
-                r.get::<_, Option<i64>>(7)?,
-                r.get::<_, Option<i64>>(8)?,
-                r.get::<_, Option<i64>>(9)?,
-                r.get::<_, Option<i64>>(10)?,
-                r.get::<_, Option<String>>(11)?,
-                r.get::<_, Option<String>>(12)?,
-                (r.get::<_, Option<i64>>(13)?, r.get::<_, Option<i64>>(14)?, r.get::<_, Option<i64>>(15)?, r.get::<_, Option<String>>(16)?),
-            ))
-        });
-        if let Ok(it) = it {
-            for (id, gid, started, finished, ok, dur, ch, pr, posters, ratings, errs, error, summary, (p_ch, p_pr, p_posters, p_summary)) in it.flatten() {
+         LEFT JOIN runs o ON o.id = (SELECT MAX(x.id) FROM runs x WHERE x.guide_id = r.guide_id AND x.ok = 1)
+         LEFT JOIN runs p ON p.id = (SELECT MAX(x.id) FROM runs x WHERE x.guide_id = r.guide_id AND x.ok = 1 AND x.id < o.id)
+         WHERE r.id = (SELECT MAX(id) FROM runs WHERE guide_id = ?1)",
+    );
+    if let Ok(mut st) = st {
+        for g in guides {
+            let row = st.query_row([g.id], |r| {
+                Ok((
+                    (r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, Option<bool>>(3)?, r.get::<_, Option<f64>>(4)?, r.get::<_, Option<String>>(5)?),
+                    (r.get::<_, Option<i64>>(6)?, r.get::<_, Option<i64>>(7)?, r.get::<_, Option<i64>>(8)?, r.get::<_, Option<i64>>(9)?, r.get::<_, Option<i64>>(10)?),
+                    (r.get::<_, Option<i64>>(11)?, r.get::<_, Option<i64>>(12)?, r.get::<_, Option<String>>(13)?),
+                    (r.get::<_, Option<i64>>(14)?, r.get::<_, Option<i64>>(15)?, r.get::<_, Option<i64>>(16)?, r.get::<_, Option<String>>(17)?),
+                ))
+            });
+            let Ok(((run, started, finished, ok, dur, error), (last_ok, ok_started, ch, pr, posters), (ratings, errs, summary), (p_ch, p_pr, p_posters, p_summary))) = row
+            else {
+                continue;
+            };
+            {
                 count += 1;
+                let id = g.id;
+                // Is the last build the one the numbers are from?
+                let current = last_ok == Some(run);
                 let res = if finished.is_none() {
                     "In progress"
                 } else if ok == Some(true) {
@@ -243,16 +242,17 @@ fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> Stri
                 let opt = |n: Option<i64>| n.map(num).unwrap_or_default();
                 let ps: Value = p_summary.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
                 // Only a finished build can be compared.
-                let d = |n: Option<i64>, b: Option<i64>| if res == "OK" { delta(n, b) } else { String::new() };
+                let d = |n: Option<i64>, b: Option<i64>| if current { delta(n, b) } else { String::new() };
                 let dv = |k: &str| d(rs.get(k).and_then(|x| x.as_i64()), ps.get(k).and_then(|x| x.as_i64()));
                 let bytes = |k: &str| match rs.get(k).and_then(|x| x.as_i64()) {
                     Some(b) if b >= 1_048_576 => format!("{:.1} MB", b as f64 / 1_048_576.0),
                     Some(b) => format!("{} KB", (b as f64 / 1024.0).round() as i64),
                     None => r#"<span class="muted">n/a</span>"#.to_string(),
                 };
-                let warns = rs.get("warnings").and_then(|w| w.as_array()).cloned().unwrap_or_default();
-                let errors = rs.get("errors").and_then(|w| w.as_array()).cloned().unwrap_or_default();
-                let notes = errs.unwrap_or(0) + warns.len() as i64;
+                // Warnings belong to the build they were made in.
+                let warns = if current { rs.get("warnings").and_then(|w| w.as_array()).cloned().unwrap_or_default() } else { Vec::new() };
+                let errors = if current { rs.get("errors").and_then(|w| w.as_array()).cloned().unwrap_or_default() } else { Vec::new() };
+                let notes = if current { errs.unwrap_or(0) + warns.len() as i64 } else { 0 };
                 let groups: String = rs
                     .get("categories_by_group")
                     .and_then(|g| g.as_object())
@@ -265,9 +265,13 @@ fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> Stri
                     .chain(errors.iter().take(12).filter_map(|e| e.as_str()).map(|e| format!(r#"<p class="bad-text run-note">{}</p>"#, esc(e))))
                     .collect();
                 let err_line = error.as_deref().filter(|e| !e.is_empty()).map(|e| if e == "interrupted" { "Cut short by a restart or update; the previous guide was kept." } else { e }).map(|e| format!(r#"<p class="bad-text mb06">{}</p>"#, esc(e))).unwrap_or_default();
-                let gcell = if several { format!("<td>{}</td>", esc(gid.and_then(|g| names.get(&g).copied()).unwrap_or("—"))) } else { String::new() };
+                let gcell = if several { format!("<td>{}</td>", esc(&g.name)) } else { String::new() };
+                let from = match ok_started.filter(|_| !current) {
+                    Some(t) => format!(r#"<p class="muted mb06">The numbers are from the last successful build, {}.</p>"#, esc(&when(t))),
+                    None => String::new(),
+                };
                 rows.push_str(&format!(
-                    r#"<tr class="run-row" tabindex="0" aria-expanded="false" aria-controls="run-{id}"><td class="chev-col"><span class="chev" aria-hidden="true">&#8250;</span></td>{gcell}<td><span class="pill pill-{cls}">{res}</span>{nt}</td><td>{when}</td><td class="num">{dur}</td><td class="num">{d_ch}{ch}</td><td class="num">{d_pr}{pr}</td><td class="num">{d_logos}{logos}</td><td class="num">{d_posters}{posters}</td><td class="num">{d_groups}{groupsadded}</td></tr><tr class="run-detail" id="run-{id}" hidden><td colspan="{cols}">{err_line}<div class="run-grid"><section><h4>Logos</h4><dl><dt>Kept from the source</dt><dd>{l1}</dd><dt>From overrides</dt><dd>{l2}</dd><dt>From tv-logos</dt><dd>{l3}</dd><dt>From iptv-org</dt><dd>{l4}</dd><dt>Still missing</dt><dd>{l5}</dd></dl></section><section><h4>Added to programmes (in total)</h4><dl><dt>Posters</dt><dd>{posters}</dd><dt>Ratings</dt><dd>{ratings}</dd><dt>IMDb ratings</dt><dd>{imdb}</dd><dt class="sub">Posters from TVmaze</dt><dd>{tvm}</dd><dt class="sub">Posters from TheSportsDB</dt><dd>{sdb}</dd><dt>Descriptions</dt><dd>{descs}</dd><dt>Groups</dt><dd>{groupsadded}</dd>{groups}</dl></section><section><h4>TMDB titles</h4><dl><dt>Titles in the guide</dt><dd>{t1}</dd><dt>From the cache</dt><dd>{t2}</dd><dt>Looked up</dt><dd>{t3}</dd><dt>Not on TMDB</dt><dd>{t4}</dd><dt>Left for later</dt><dd>{t5}</dd><dt>Skipped (news, sports, filler)</dt><dd>{t6}</dd><dt>TVmaze looked up</dt><dd>{t7}</dd><dt>TheSportsDB left for later</dt><dd>{t8}</dd></dl></section><section><h4>Output</h4><dl><dt>.xml</dt><dd>{xb}</dd><dt>.xml.gz</dt><dd>{gb}</dd><dt>Dropped (days limit)</dt><dd>{dropped}</dd></dl></section></div>{notes_html}</td></tr>"#,
+                    r#"<tr class="run-row" tabindex="0" aria-expanded="false" aria-controls="run-g{id}"><td class="chev-col"><span class="chev" aria-hidden="true">&#8250;</span></td>{gcell}<td><span class="pill pill-{cls}">{res}</span>{nt}</td><td>{when}</td><td class="num">{dur}</td><td class="num">{d_ch}{ch}</td><td class="num">{d_pr}{pr}</td><td class="num">{d_logos}{logos}</td><td class="num">{d_posters}{posters}</td><td class="num">{d_groups}{groupsadded}</td></tr><tr class="run-detail" id="run-g{id}" hidden><td colspan="{cols}">{err_line}{from}<div class="run-grid"><section><h4>Logos</h4><dl><dt>Kept from the source</dt><dd>{l1}</dd><dt>From overrides</dt><dd>{l2}</dd><dt>From tv-logos</dt><dd>{l3}</dd><dt>From iptv-org</dt><dd>{l4}</dd><dt>Still missing</dt><dd>{l5}</dd></dl></section><section><h4>Added to programmes (in total)</h4><dl><dt>Posters</dt><dd>{posters}</dd><dt>Ratings</dt><dd>{ratings}</dd><dt>IMDb ratings</dt><dd>{imdb}</dd><dt class="sub">Posters from TVmaze</dt><dd>{tvm}</dd><dt class="sub">Posters from TheSportsDB</dt><dd>{sdb}</dd><dt>Descriptions</dt><dd>{descs}</dd><dt>Groups</dt><dd>{groupsadded}</dd>{groups}</dl></section><section><h4>TMDB titles</h4><dl><dt>Titles in the guide</dt><dd>{t1}</dd><dt>From the cache</dt><dd>{t2}</dd><dt>Looked up</dt><dd>{t3}</dd><dt>Not on TMDB</dt><dd>{t4}</dd><dt>Left for later</dt><dd>{t5}</dd><dt>Skipped (news, sports, filler)</dt><dd>{t6}</dd><dt>TVmaze looked up</dt><dd>{t7}</dd><dt>TheSportsDB left for later</dt><dd>{t8}</dd></dl></section><section><h4>Output</h4><dl><dt>.xml</dt><dd>{xb}</dd><dt>.xml.gz</dt><dd>{gb}</dd><dt>Dropped (days limit)</dt><dd>{dropped}</dd></dl></section></div>{notes_html}</td></tr>"#,
                     nt = if notes > 0 { format!(r#" <span class="muted">· {notes} note{}</span>"#, if notes > 1 { "s" } else { "" }) } else { String::new() },
                     when = esc(&when(started)),
                     dur = dur.map(|d| format!("{} s", d.round() as i64)).unwrap_or_default(),
@@ -307,32 +311,25 @@ fn history_card(conn: &Connection, guides: &[db::Guide], show_all: bool) -> Stri
             }
         }
     }
-    let link = if count == 0 {
-        String::new()
-    } else if show_all {
-        r#"<a href="./#history">Show fewer</a>"#.to_string()
-    } else {
-        r#"<a href="./?history=all#history">View all</a>"#.to_string()
-    };
     let table = if count == 0 {
         r#"<p class="muted">No builds yet.</p>"#.to_string()
     } else {
         format!(
-            r#"<div class="table-scroll"><table class="compact runs"><thead><tr><th class="chev-col"></th>{gh}<th>Result</th><th>When</th><th class="num">Duration</th><th class="num" title="All channels in this guide">Channels</th><th class="num" title="All programmes in this guide">Programmes</th><th class="num" title="Channel logos in this guide that came from EPGarr (the source had none)">Logos</th><th class="num" title="Programmes in this guide with a poster from EPGarr (the source had none)">Posters</th><th class="num" title="Programmes in this guide with a category from EPGarr, e.g. Movie, News, Sports">Groups</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
+            r#"<div class="table-scroll"><table class="compact runs"><thead><tr><th class="chev-col"></th>{gh}<th>Result</th><th>Last build</th><th class="num">Duration</th><th class="num" title="All channels in this guide">Channels</th><th class="num" title="All programmes in this guide">Programmes</th><th class="num" title="Channel logos in this guide that came from EPGarr (the source had none)">Logos</th><th class="num" title="Programmes in this guide with a poster from EPGarr (the source had none)">Posters</th><th class="num" title="Programmes in this guide with a category from EPGarr, e.g. Movie, News, Sports">Groups</th></tr></thead><tbody>{rows}</tbody></table></div>"#,
             gh = if several { "<th>Guide</th>" } else { "" },
         )
     };
     format!(
-        r#"<div class="card" id="history" data-live="history"><div class="hero-head"><h2>{ic}{title}</h2>{link}</div>{note}{table}</div>"#,
-        note = if count == 0 { "" } else { r#"<p class="hint mb08">The numbers are totals for the whole guide; + and − show the change since its previous successful build.</p>"# },
+        r#"<div class="card" id="history" data-live="history"><div class="hero-head"><h2>{ic}Last builds</h2></div>{note}{table}</div>"#,
+        note = if count == 0 { "" } else { r#"<p class="hint mb08">One line per guide, updated with each build. The numbers are totals for the whole guide; + and − show the change since the build before. Click a line for more.</p>"# },
         ic = icon("history"),
-        title = if show_all { "Build history" } else { "Recent builds" },
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::params;
 
     #[test]
     fn history_shows_totals_and_changes() {
@@ -352,13 +349,19 @@ mod tests {
         add(1, 1, Some(38_512), 850, None);
         add(1, 1, Some(38_512), 850, None);
         let guides = db::guides(&conn).unwrap();
-        let h = history_card(&conn, &guides, true);
-        let rows: Vec<&str> = h.split(r#"<tr class="run-row""#).skip(1).collect();
-        assert_eq!(rows.len(), 5);
-        assert!(!rows[0].contains("delta"), "nothing changed");
-        // Compared with the last successful build of the same guide, not the interrupted one or guide B.
-        assert!(rows[1].contains("+38,477</span> 38,512") && rows[1].contains("−50</span> 850"), "{}", rows[1]);
-        assert!(rows[2].contains("Interrupted") && !rows[2].contains("Failed") && !rows[2].contains("delta"));
-        assert!(!rows[3].contains("delta") && !rows[4].contains("delta"), "no earlier build");
+        let rows = |conn: &Connection| -> Vec<String> {
+            history_card(conn, &guides).split(r#"<tr class="run-row""#).skip(1).map(String::from).collect()
+        };
+        let r = rows(&conn);
+        assert_eq!(r.len(), 2, "one line per guide");
+        assert!(r[0].contains(">A<") && r[0].contains("38,512") && !r[0].contains("delta"), "nothing changed: {}", r[0]);
+        assert!(r[1].contains(">B<") && !r[1].contains("delta"), "no earlier build");
+        add(1, 1, Some(38_500), 900, None);
+        let r = rows(&conn);
+        assert!(r[0].contains("−12</span> 38,500") && r[0].contains("+50</span> 900"), "{}", r[0]);
+        // A build that did not finish: its result, with the numbers of the guide in use.
+        add(1, 0, None, 0, Some("interrupted"));
+        let r = rows(&conn);
+        assert!(r[0].contains("Interrupted") && r[0].contains("38,500") && !r[0].contains("delta") && r[0].contains("last successful build"), "{}", r[0]);
     }
 }

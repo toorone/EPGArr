@@ -4,6 +4,27 @@ Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.13.0 — 2026-11-30: large guides, and a tidier Dashboard
+
+### Changed
+- **Much less memory for large guides.** A guide is read and written one
+  programme at a time instead of being held in memory. A test guide with 14,000
+  channels and 1.26 million programmes builds with about 200 MB; one with 5,600
+  channels went from 1,160 MB to 170 MB, and is built a little faster. The
+  guide files are the same to the byte. Testing a source uses little memory too.
+- The source is kept in `data/cache` while a guide is built, and removed after:
+  that needs about as much free disk space as the guide's .xml file is large.
+- Dashboard: the numbers are a small bar at the top of the page. The Activity
+  page has the same bar.
+- Dashboard: **Last builds** has one line per guide that changes with each build,
+  instead of a line for every build. When the last build did not finish, its
+  result shows with the numbers of the guide in use.
+- Menu: the version and Live are on one line, above the user name.
+
+### Fixed
+- A cancelled or failed build no longer leaves a half-written temporary file
+  beside the guide files.
+
 ## 0.12.4 — 2026-11-29: what you change stays changed
 
 ### Fixed

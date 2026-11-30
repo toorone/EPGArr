@@ -376,9 +376,10 @@ pub struct GuideChannel<'a> {
 }
 
 pub struct GuideProgramme<'a> {
-    /// Index into the channel list passed alongside.
+    /// Index into the channel list.
     pub channel: usize,
     pub start: i64,
+    /// 0 when the source does not say: until the channel's next programme.
     pub stop: i64,
     pub title: &'a str,
     pub sub_title: Option<&'a str>,
@@ -394,33 +395,60 @@ pub struct GuideProgramme<'a> {
     pub star: Option<&'a str>,
 }
 
-/// Replace the guide tables in one transaction. Readers keep seeing the
-/// previous guide until the commit; on any error nothing changes.
-pub fn replace_guide(conn: &Connection, guide_id: i64, channels: &[GuideChannel], progs: &[GuideProgramme]) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM guide_programmes WHERE guide_id = ?1", params![guide_id])?;
-    tx.execute("DELETE FROM guide_channels WHERE guide_id = ?1", params![guide_id])?;
-    {
-        let mut st = tx.prepare(
-            "INSERT INTO guide_channels (guide_id, pos, channel_id, name, logo, group_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        )?;
-        for (i, c) in channels.iter().enumerate() {
-            st.execute(params![guide_id, i as i64, c.id, c.name, c.logo, c.group])?;
+pub const SPOOL_PREFIX: &str = "spool-";
+/// Rows written to the spool file at a time.
+const SPOOL_BATCH: usize = 5_000;
+
+/// The programmes of a guide being built, in a temporary file of their own: a
+/// guide has millions of them. `replace_guide` moves them into the guide tables.
+pub struct Spool {
+    conn: Connection,
+    path: std::path::PathBuf,
+    pending: usize,
+}
+
+impl Drop for Spool {
+    fn drop(&mut self) {
+        // Windows removes a file only once it is closed.
+        if let Ok(mem) = Connection::open_in_memory() {
+            drop(std::mem::replace(&mut self.conn, mem));
         }
-        let mut st = tx.prepare(
-            "INSERT INTO guide_programmes (guide_id, channel_pos, start, stop, title, sub_title, episode, descr, icon, rating, categories, group_name, star)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl Spool {
+    pub fn create(data_dir: &Path) -> Result<Spool> {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = data_dir.join("cache");
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!("{SPOOL_PREFIX}{}-{n}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let conn = Connection::open(&path).with_context(|| format!("creating {}", path.display()))?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;
+             CREATE TABLE p (id INTEGER PRIMARY KEY, channel INTEGER NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, title TEXT NOT NULL,
+                 sub_title TEXT, episode TEXT, descr TEXT, icon TEXT, rating TEXT, categories TEXT NOT NULL, group_name TEXT, star TEXT);
+             BEGIN;",
         )?;
-        for p in progs {
-            let mut cats: Vec<&str> = p.categories.iter().map(String::as_str).collect();
-            if let Some(extra) = p.extra_category {
-                if !cats.iter().any(|c| c.eq_ignore_ascii_case(extra)) {
-                    cats.push(extra);
-                }
+        Ok(Spool { conn, path, pending: 0 })
+    }
+
+    pub fn add(&mut self, p: &GuideProgramme) -> Result<()> {
+        let mut cats: Vec<&str> = p.categories.iter().map(String::as_str).collect();
+        if let Some(extra) = p.extra_category {
+            if !cats.iter().any(|c| c.eq_ignore_ascii_case(extra)) {
+                cats.push(extra);
             }
-            let cats = serde_json::to_string(&cats)?;
-            st.execute(params![
-                guide_id,
+        }
+        let cats = serde_json::to_string(&cats)?;
+        self.conn
+            .prepare_cached(
+                "INSERT INTO p (channel, start, stop, title, sub_title, episode, descr, icon, rating, categories, group_name, star)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            )?
+            .execute(params![
                 p.channel as i64,
                 p.start,
                 p.stop,
@@ -434,12 +462,76 @@ pub fn replace_guide(conn: &Connection, guide_id: i64, channels: &[GuideChannel]
                 p.group,
                 p.star
             ])?;
+        self.pending += 1;
+        if self.pending >= SPOOL_BATCH {
+            self.conn.execute_batch("COMMIT; BEGIN;")?;
+            self.pending = 0;
         }
+        Ok(())
     }
-    tx.commit()?;
+
+    /// All programmes are in: fill in missing stop times (the start of the channel's
+    /// next programme, else `default_secs` later) and forget those that ended before `cut`.
+    pub fn finish(&mut self, default_secs: i64, cut: i64) -> Result<()> {
+        self.conn.execute_batch("CREATE INDEX p_order ON p(channel, start, id);")?;
+        self.conn.execute(
+            "UPDATE p SET stop = COALESCE(
+                 (SELECT CASE WHEN n.start > p.start THEN n.start END FROM p n
+                  WHERE n.channel = p.channel AND (n.start, n.id) > (p.start, p.id) ORDER BY n.start, n.id LIMIT 1),
+                 p.start + ?1)
+             WHERE p.stop = 0",
+            [default_secs],
+        )?;
+        self.conn.execute("DELETE FROM p WHERE stop <= ?1", [cut])?;
+        self.conn.execute_batch("COMMIT;")?;
+        Ok(())
+    }
+
+    /// The group most of each channel's programmes have.
+    pub fn channel_groups(&self) -> Result<HashMap<usize, String>> {
+        let mut st = self.conn.prepare(
+            "SELECT channel, group_name, COUNT(*) AS n FROM p WHERE group_name IS NOT NULL GROUP BY channel, group_name ORDER BY channel, n DESC, group_name",
+        )?;
+        let mut out = HashMap::new();
+        for row in st.query_map([], |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, String>(1)?)))? {
+            let (c, g) = row?;
+            out.entry(c).or_insert(g);
+        }
+        Ok(out)
+    }
+}
+
+/// Replace the guide tables in one transaction. Readers keep seeing the
+/// previous guide until the commit; on any error nothing changes.
+/// Returns how many programmes there are.
+pub fn replace_guide(conn: &Connection, guide_id: i64, channels: &[GuideChannel], spool: &Spool) -> Result<usize> {
+    conn.execute("ATTACH DATABASE ?1 AS spool", [spool.path.to_string_lossy()])?;
+    let r = (|| -> Result<usize> {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM guide_programmes WHERE guide_id = ?1", params![guide_id])?;
+        tx.execute("DELETE FROM guide_channels WHERE guide_id = ?1", params![guide_id])?;
+        {
+            let mut st = tx.prepare(
+                "INSERT INTO guide_channels (guide_id, pos, channel_id, name, logo, group_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+            for (i, c) in channels.iter().enumerate() {
+                st.execute(params![guide_id, i as i64, c.id, c.name, c.logo, c.group])?;
+            }
+        }
+        let n = tx.execute(
+            "INSERT INTO guide_programmes (guide_id, channel_pos, start, stop, title, sub_title, episode, descr, icon, rating, categories, group_name, star)
+             SELECT ?1, channel, start, stop, title, sub_title, episode, descr, icon, rating, categories, group_name, star
+             FROM spool.p ORDER BY channel, start, id",
+            params![guide_id],
+        )?;
+        tx.commit()?;
+        Ok(n)
+    })();
+    let _ = conn.execute_batch("DETACH DATABASE spool;");
+    let n = r?;
     // The delete + insert grows the WAL a lot; give the space back.
     let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-    Ok(())
+    Ok(n)
 }
 
 // ---------------------------------------------------------------- guides
@@ -810,9 +902,20 @@ mod tests {
             group: Some("Movie"),
             star: None,
         };
-        replace_guide(&conn, 1, &chans, &[prog("One"), prog("Two")]).unwrap();
-        replace_guide(&conn, 2, &chans, &[prog("Other")]).unwrap();
-        replace_guide(&conn, 1, &chans, &[prog("Three")]).unwrap();
+        let dir = std::env::temp_dir().join(format!("epgarr-spool-{}", std::process::id()));
+        let fill = |list: &[&'static str]| {
+            let mut sp = Spool::create(&dir).unwrap();
+            for t in list {
+                sp.add(&prog(t)).unwrap();
+            }
+            sp.finish(1800, 0).unwrap();
+            sp
+        };
+        assert_eq!(replace_guide(&conn, 1, &chans, &fill(&["One", "Two"])).unwrap(), 2);
+        replace_guide(&conn, 2, &chans, &fill(&["Other"])).unwrap();
+        replace_guide(&conn, 1, &chans, &fill(&["Three"])).unwrap();
+        assert_eq!(std::fs::read_dir(dir.join("cache")).unwrap().count(), 0, "spool files are removed");
+        std::fs::remove_dir_all(&dir).unwrap();
         let total: i64 = conn.query_row("SELECT COUNT(*) FROM guide_programmes", [], |r| r.get(0)).unwrap();
         assert_eq!(total, 2, "each guide keeps its own programmes");
         let (n, c): (i64, String) = conn
@@ -842,6 +945,32 @@ mod tests {
         assert_eq!(one("SELECT logo FROM guide_channels WHERE guide_id = 2"), "http://f/a.png");
         assert!(one("SELECT icon FROM guide_programmes WHERE title = 'My Show'").ends_with("/mine.jpg"));
         assert_eq!(one("SELECT icon FROM guide_programmes WHERE title = 'Other'"), "http://f/o.jpg");
+    }
+
+    #[test]
+    fn the_spool_fills_in_stop_times_and_groups() {
+        let dir = std::env::temp_dir().join(format!("epgarr-spool2-{}", std::process::id()));
+        let mut sp = Spool::create(&dir).unwrap();
+        let add = |sp: &mut Spool, channel: usize, start: i64, stop: i64, group: Option<&str>| {
+            sp.add(&GuideProgramme { channel, start, stop, title: "T", sub_title: None, episode: None, desc: None, icon: None, rating: None,
+                categories: &[], extra_category: None, group, star: None }).unwrap()
+        };
+        // Out of order; no stop: the next start, or half an hour (the last one, or the next starts at the same time).
+        add(&mut sp, 0, 5000, 0, Some("News"));
+        add(&mut sp, 0, 1000, 0, Some("Movie"));
+        add(&mut sp, 0, 3000, 0, None);
+        add(&mut sp, 0, 3000, 0, Some("Movie"));
+        add(&mut sp, 1, 1000, 1500, Some("B"));
+        add(&mut sp, 1, 4000, 4500, Some("A"));
+        add(&mut sp, 1, 5000, 5500, Some("B"));
+        sp.finish(1800, 1600).unwrap();
+        let rows: Vec<(i64, i64, i64)> = sp.conn.prepare("SELECT channel, start, stop FROM p ORDER BY channel, start, id").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(rows, [(0, 1000, 3000), (0, 3000, 4800), (0, 3000, 5000), (0, 5000, 6800), (1, 4000, 4500), (1, 5000, 5500)]);
+        let g = sp.channel_groups().unwrap();
+        assert_eq!((g[&0].as_str(), g[&1].as_str()), ("Movie", "A"));
+        drop(sp);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -103,7 +103,7 @@ pub fn page(ctx: &Ctx, active: &str, title: &str, tools: &str, body: &str) -> St
     let user = esc(ctx.user.as_deref().unwrap_or(""));
     let nav_auth = if ctx.user.is_some() {
         format!(
-            r#"<div class="nav-account"><span class="nav-avatar">{avatar}</span><span class="nav-who"><span class="nav-user" title="{user}">{user}</span><small>{role}</small></span><form method="post" action="logout" class="nav-logout-form">{csrf}<button type="submit" class="nav-logout" title="Log out" aria-label="Log out {user}">{out}</button></form></div>{version}"#,
+            r#"<div class="nav-status">{version}</div><div class="nav-account"><span class="nav-avatar">{avatar}</span><span class="nav-who"><span class="nav-user" title="{user}">{user}</span><small>{role}</small></span><form method="post" action="logout" class="nav-logout-form">{csrf}<button type="submit" class="nav-logout" title="Log out" aria-label="Log out {user}">{out}</button></form></div>"#,
             avatar = icon("user"),
             role = if ctx.admin { "Admin" } else { "Viewer" },
             out = icon("logout"),
@@ -141,15 +141,15 @@ pub fn page(ctx: &Ctx, active: &str, title: &str, tools: &str, body: &str) -> St
     )
 }
 
-/// "EPGarr v0.3.0" at the bottom of the menu; it lights up when GitHub has a newer version.
+/// "EPGarr v0.3.0" near the bottom of the menu, next to Live; it lights up when GitHub has a newer version.
 fn version_line() -> String {
     let mine = env!("CARGO_PKG_VERSION");
     match super::newer_version() {
         Some(v) => format!(
-            r#"<a class="nav-version update" id="nav-version" data-mine="{mine}" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="Version {v} is available on GitHub. Update with: docker compose pull, then docker compose up -d"><span>v{mine}</span><span class="nav-new">v{v} available</span></a>"#,
+            r#"<a class="nav-version update" id="nav-version" data-mine="{mine}" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="You have {mine}; version {v} is available on GitHub. Update with: docker compose pull, then docker compose up -d"><span class="nav-mine">v{mine}</span><span class="nav-new">v{v} available</span></a>"#,
             v = esc(&v),
         ),
-        None => format!(r#"<a class="nav-version" id="nav-version" data-mine="{mine}" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="What is new">{APP_NAME} v{mine}</a>"#),
+        None => format!(r#"<a class="nav-version" id="nav-version" data-mine="{mine}" href="{CHANGELOG_URL}" target="_blank" rel="noopener" title="What is new"><span class="nav-app">{APP_NAME}</span>v{mine}</a>"#),
     }
 }
 

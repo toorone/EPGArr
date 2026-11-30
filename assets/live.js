@@ -29,10 +29,11 @@
     var v = document.getElementById('nav-version');
     if (v && m.version && !v.classList.contains('update')) {
       v.classList.add('update');
-      v.title = 'Version ' + m.version + ' is available on GitHub. Update with: docker compose pull, then docker compose up -d';
+      v.title = 'You have ' + v.dataset.mine + '; version ' + m.version + ' is available on GitHub. Update with: docker compose pull, then docker compose up -d';
       v.textContent = '';
       var mine = document.createElement('span'), next = document.createElement('span');
       mine.textContent = 'v' + v.dataset.mine;
+      mine.className = 'nav-mine';
       next.className = 'nav-new';
       next.textContent = 'v' + m.version + ' available';
       v.appendChild(mine); v.appendChild(next);

@@ -13,7 +13,7 @@ use anyhow::{anyhow, Result};
 use quick_xml::events::{BytesCData, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{BufRead, Write};
 
 #[derive(Debug, Default, Clone)]
 pub struct ChannelInfo {
@@ -49,6 +49,7 @@ pub struct ProgInfo {
     pub has_star: bool,
 }
 
+#[cfg(test)]
 #[derive(Debug, Default)]
 pub struct Scan {
     pub channels: Vec<ChannelInfo>,
@@ -145,14 +146,6 @@ fn open_top(e: &BytesStart) -> Top {
     }
 }
 
-fn close_top(t: Top, out: &mut Scan) {
-    match t {
-        Top::Channel(c) => out.channels.push(c),
-        Top::Programme(p) => out.programmes.push(p),
-        Top::Other => {}
-    }
-}
-
 fn note_child(top: &mut Top, e: &BytesStart) {
     let name = e.name();
     match top {
@@ -242,64 +235,96 @@ pub fn episode_label(s: &str) -> String {
     s.to_string()
 }
 
-/// First pass: what does the guide already contain?
-pub fn scan(xml: &[u8]) -> Result<Scan> {
-    let mut reader = Reader::from_reader(xml);
-    let mut buf = Vec::new();
-    let mut out = Scan::default();
+/// Reads a guide one channel or programme at a time.
+pub struct Scanner<R: BufRead> {
+    reader: Reader<R>,
+    buf: Vec<u8>,
     // depth = number of open elements; <tv> is depth 1 once open.
-    let mut depth = 0usize;
-    let mut top = Top::Other;
-    let mut child: Option<Vec<u8>> = None;
-    let mut text = String::new();
-    loop {
-        let event = match reader.read_event_into(&mut buf) {
-            Ok(ev) => ev,
-            Err(e) => return Err(xml_err(e, reader.buffer_position() as u64)),
-        };
-        match event {
-            Event::Start(e) => {
-                if depth == 1 {
-                    top = open_top(&e);
-                } else if depth == 2 {
-                    note_child(&mut top, &e);
-                    child = Some(e.name().as_ref().to_vec());
-                    text.clear();
-                }
-                depth += 1;
-            }
-            Event::Empty(e) => {
-                if depth == 1 {
-                    close_top(open_top(&e), &mut out);
-                } else if depth == 2 {
-                    note_child(&mut top, &e);
-                }
-            }
-            Event::End(_) => {
-                depth = depth.saturating_sub(1);
-                if depth == 2 {
-                    if let Some(name) = child.take() {
-                        finish_child(&mut top, &name, &text);
+    depth: usize,
+    top: Top,
+    child: Option<Vec<u8>>,
+    text: String,
+}
+
+pub enum Item {
+    Channel(ChannelInfo),
+    Programme(ProgInfo),
+}
+
+impl<R: BufRead> Scanner<R> {
+    pub fn new(input: R) -> Self {
+        Scanner { reader: Reader::from_reader(input), buf: Vec::new(), depth: 0, top: Top::Other, child: None, text: String::new() }
+    }
+
+    /// The next channel or programme, in the order of the file.
+    pub fn next(&mut self) -> Result<Option<Item>> {
+        loop {
+            self.buf.clear();
+            let event = match self.reader.read_event_into(&mut self.buf) {
+                Ok(ev) => ev,
+                Err(e) => return Err(xml_err(e, self.reader.buffer_position())),
+            };
+            let mut done = Top::Other;
+            match event {
+                Event::Start(e) => {
+                    if self.depth == 1 {
+                        self.top = open_top(&e);
+                    } else if self.depth == 2 {
+                        note_child(&mut self.top, &e);
+                        self.child = Some(e.name().as_ref().to_vec());
+                        self.text.clear();
                     }
-                } else if depth == 1 {
-                    close_top(std::mem::replace(&mut top, Top::Other), &mut out);
+                    self.depth += 1;
                 }
-            }
-            Event::Text(t) => {
-                // <rating><value>PG</value></rating>: the value is one level deeper.
-                if child.is_some() && (depth == 3 || (depth == 4 && child.as_deref() == Some(&b"rating"[..]))) {
-                    text.push_str(&text_of(&t));
+                Event::Empty(e) => {
+                    if self.depth == 1 {
+                        done = open_top(&e);
+                    } else if self.depth == 2 {
+                        note_child(&mut self.top, &e);
+                    }
                 }
-            }
-            Event::CData(c) => {
-                if depth == 3 && child.is_some() {
-                    text.push_str(&cdata_of(&c));
+                Event::End(_) => {
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.depth == 2 {
+                        if let Some(name) = self.child.take() {
+                            finish_child(&mut self.top, &name, &self.text);
+                        }
+                    } else if self.depth == 1 {
+                        done = std::mem::replace(&mut self.top, Top::Other);
+                    }
                 }
+                Event::Text(t) => {
+                    // <rating><value>PG</value></rating>: the value is one level deeper.
+                    if self.child.is_some() && (self.depth == 3 || (self.depth == 4 && self.child.as_deref() == Some(&b"rating"[..]))) {
+                        self.text.push_str(&text_of(&t));
+                    }
+                }
+                Event::CData(c) => {
+                    if self.depth == 3 && self.child.is_some() {
+                        self.text.push_str(&cdata_of(&c));
+                    }
+                }
+                Event::Eof => return Ok(None),
+                _ => {}
             }
-            Event::Eof => break,
-            _ => {}
+            match done {
+                Top::Channel(c) => return Ok(Some(Item::Channel(c))),
+                Top::Programme(p) => return Ok(Some(Item::Programme(p))),
+                Top::Other => {}
+            }
         }
-        buf.clear();
+    }
+}
+
+#[cfg(test)]
+pub fn scan(xml: &[u8]) -> Result<Scan> {
+    let mut out = Scan::default();
+    let mut s = Scanner::new(xml);
+    while let Some(i) = s.next()? {
+        match i {
+            Item::Channel(c) => out.channels.push(c),
+            Item::Programme(p) => out.programmes.push(p),
+        }
     }
     Ok(out)
 }
@@ -345,23 +370,28 @@ fn write_prog_additions<T: Write>(w: &mut Writer<T>, p: &ProgPlan) -> Result<()>
     Ok(())
 }
 
-/// Second pass: copy everything through and add what was planned.
-/// `channel_logo` maps channel id to a logo URL for channels without one.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub fn rewrite(xml: &[u8], channel_logo: &HashMap<String, String>, plans: &[ProgPlan]) -> Result<Vec<u8>> {
-    rewrite_into(xml, channel_logo, plans, Vec::with_capacity(xml.len() + xml.len() / 4))
+    let mut plans = plans.iter().cloned();
+    rewrite_into(xml, channel_logo, || Ok(plans.next()), Vec::new())
 }
 
-/// Like `rewrite`, but streams into `out` (a file), so a large guide is never held in memory twice.
-pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>, plans: &[ProgPlan], out: T) -> Result<T> {
-    let mut reader = Reader::from_reader(xml);
+/// Copy everything through and add what is planned: `next_plan` is asked for the
+/// plan of each programme, in order. From a stream into a file, so nothing large is held in memory.
+/// `channel_logo` maps channel id to a logo URL for channels without one.
+pub fn rewrite_into<R: BufRead, T: Write>(
+    input: R,
+    channel_logo: &HashMap<String, String>,
+    mut next_plan: impl FnMut() -> Result<Option<ProgPlan>>,
+    out: T,
+) -> Result<T> {
+    let mut reader = Reader::from_reader(input);
     let mut writer = Writer::new(out);
     let mut buf = Vec::new();
     let mut depth = 0usize;
-    let mut pidx = 0usize;
     // While Some(d), events are dropped until the depth returns to d.
     let mut skip_to: Option<usize> = None;
-    let mut pending_plan: Option<&ProgPlan> = None;
+    let mut pending_plan: Option<ProgPlan> = None;
     let mut pending_logo: Option<&String> = None;
     // A programme's <image>link</image> is held back until its link is known.
     let mut image: Option<(usize, Vec<Event<'static>>, String)> = None;
@@ -369,7 +399,7 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
     loop {
         let event = match reader.read_event_into(&mut buf) {
             Ok(ev) => ev,
-            Err(e) => return Err(xml_err(e, reader.buffer_position() as u64)),
+            Err(e) => return Err(xml_err(e, reader.buffer_position())),
         };
 
         if let Some(target) = skip_to {
@@ -415,11 +445,11 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
 
         // A poster picked by hand takes the place of every picture the source has for the programme.
         let replaces = |e: &BytesStart, depth: usize| {
-            depth == 2 && matches!(e.name().as_ref(), b"icon" | b"image") && pending_plan.is_some_and(|p| p.replace_icon && p.icon.is_some())
+            depth == 2 && matches!(e.name().as_ref(), b"icon" | b"image") && pending_plan.as_ref().is_some_and(|p| p.replace_icon && p.icon.is_some())
         };
 
         // An empty <icon src=""/> is replaced when we have a real one to add.
-        let replacing_icon = pending_logo.is_some() || pending_plan.map_or(false, |p| p.icon.is_some());
+        let replacing_icon = pending_logo.is_some() || pending_plan.as_ref().is_some_and(|p| p.icon.is_some());
 
         match event {
             Event::Start(e) => {
@@ -427,9 +457,8 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                 if depth == 1 {
                     match e.name().as_ref() {
                         b"programme" => {
-                            let plan = plans.get(pidx);
-                            pidx += 1;
-                            if plan.map_or(false, |p| p.drop) {
+                            let plan = next_plan()?;
+                            if plan.as_ref().is_some_and(|p| p.drop) {
                                 drop_it = true;
                             } else {
                                 pending_plan = plan;
@@ -459,14 +488,12 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                 if depth == 1 {
                     let name = e.name().as_ref().to_vec();
                     if name == b"programme" {
-                        let plan = plans.get(pidx);
-                        pidx += 1;
-                        match plan {
+                        match next_plan()? {
                             Some(p) if p.drop => {}
                             Some(p) if p.has_additions() => {
                                 let end = e.to_end().into_owned();
                                 writer.write_event(Event::Start(e))?;
-                                write_prog_additions(&mut writer, p)?;
+                                write_prog_additions(&mut writer, &p)?;
                                 writer.write_event(Event::End(end))?;
                             }
                             _ => writer.write_event(Event::Empty(e))?,
@@ -494,7 +521,7 @@ pub fn rewrite_into<T: Write>(xml: &[u8], channel_logo: &HashMap<String, String>
                 depth = depth.saturating_sub(1);
                 if depth == 1 {
                     if let Some(p) = pending_plan.take() {
-                        write_prog_additions(&mut writer, p)?;
+                        write_prog_additions(&mut writer, &p)?;
                     }
                     if let Some(url) = pending_logo.take() {
                         write_icon(&mut writer, url)?;

@@ -3,6 +3,7 @@
 
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -10,6 +11,42 @@ use crate::{db, source, timeutil, tmdb, xmltv};
 
 fn result(ok: bool, detail: impl Into<String>) -> Value {
     json!({ "ok": ok, "detail": detail.into() })
+}
+
+/// Is it XMLTV, and how much of it?
+fn look_at(feed: &source::Feed) -> Value {
+    let size = feed.size;
+    let mut head = Vec::new();
+    if let Err(e) = feed.open().and_then(|r| Ok(r.take(4096).read_to_end(&mut head)?)) {
+        return result(false, format!("downloaded {size} bytes but could not gunzip them: {e:#}"));
+    }
+    let head = String::from_utf8_lossy(&head).to_string();
+    if !head.contains("<tv") {
+        let preview: String = head.chars().filter(|c| !c.is_control()).take(80).collect();
+        return result(false, format!("downloaded {size} bytes, but it does not look like XMLTV (starts with: {preview})"));
+    }
+    let count = || -> anyhow::Result<(usize, usize)> {
+        let mut s = xmltv::Scanner::new(feed.open()?);
+        let (mut channels, mut programmes) = (0, 0);
+        while let Some(i) = s.next()? {
+            match i {
+                xmltv::Item::Channel(_) => channels += 1,
+                xmltv::Item::Programme(_) => programmes += 1,
+            }
+        }
+        Ok((channels, programmes))
+    };
+    match count() {
+        Ok((channels, programmes)) => result(
+            true,
+            format!(
+                "XMLTV{}: {} bytes, {channels} channels, {programmes} programmes",
+                if feed.gzip { " (gzipped)" } else { "" },
+                feed.unpacked(),
+            ),
+        ),
+        Err(e) => result(false, format!("XMLTV, but it does not parse: {e:#}")),
+    }
 }
 
 /// `source`: the guide source to test (the first guide, or --guide); None when there is no guide yet.
@@ -59,34 +96,7 @@ pub async fn run(conn: &Connection, data_dir: &Path, _output_dir: Option<&Path>,
         };
         match fetched {
             Err(e) => result(false, format!("{e:#}")),
-            Ok(raw) => {
-                let size = raw.len();
-                let gz = source::is_gzip(&raw);
-                match source::decode(raw) {
-                    Err(e) => result(false, format!("downloaded {size} bytes but could not gunzip them: {e:#}")),
-                    Ok(xml) => {
-                        let head = String::from_utf8_lossy(&xml[..xml.len().min(4096)]).to_string();
-                        if !head.contains("<tv") {
-                            let preview: String = head.chars().filter(|c| !c.is_control()).take(80).collect();
-                            result(false, format!("downloaded {size} bytes, but it does not look like XMLTV (starts with: {preview})"))
-                        } else {
-                            match xmltv::scan(&xml) {
-                                Ok(s) => result(
-                                    true,
-                                    format!(
-                                        "XMLTV{}: {} bytes, {} channels, {} programmes",
-                                        if gz { " (gzipped)" } else { "" },
-                                        xml.len(),
-                                        s.channels.len(),
-                                        s.programmes.len()
-                                    ),
-                                ),
-                                Err(e) => result(false, format!("XMLTV, but it does not parse: {e:#}")),
-                            }
-                        }
-                    }
-                }
-            }
+            Ok(feed) => look_at(&feed),
         }
     };
 

@@ -94,6 +94,12 @@ impl GuideWriter {
     }
 }
 
+/// Remove what a write that failed or was cancelled left behind.
+pub fn discard(xml_path: &Path, gz_path: &Path) {
+    let _ = fs::remove_file(tmp_of(xml_path));
+    let _ = fs::remove_file(tmp_of(gz_path));
+}
+
 impl Write for GuideWriter {
     fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
         self.xml.write_all(b)?;
