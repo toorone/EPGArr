@@ -1,4 +1,4 @@
-# EPGArr
+# EPGarr
 
 **EPGArr builds better TV guides for Plex, Emby, Jellyfin and any app that reads XMLTV.**
 
