@@ -250,6 +250,21 @@ a:focus-visible, button:focus-visible, .button:focus-visible, summary:focus-visi
 
 /* ---------- cards + tiles ---------- */
 
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; margin-bottom: 1.25rem; }
+.tile {
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem 1.2rem;
+  box-shadow: var(--shadow);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-lift); }
+.tile .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.tile .value { font-size: 1.65rem; font-weight: 650; margin-top: 0.2rem; font-variant-numeric: tabular-nums; }
+.tile .note { color: var(--muted); font-size: 0.85rem; margin-top: 0.1rem; }
+.act-counts { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+
 .card {
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
   border: 1px solid var(--line);
@@ -925,7 +940,7 @@ table.compact td { vertical-align: middle; }
 /* Build history: the change since the previous build, before the total so the totals line up. */
 .delta { margin-right: 0.25rem; font-size: 0.8rem; }
 
-/* The small bar of numbers at the top of a page (Dashboard, Activity) */
-.stat-bar { display: flex; flex-wrap: wrap; gap: 0.3rem 1.75rem; margin: 0 0 1.25rem; padding: 0.6rem 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--muted); font-size: 0.88rem; }
-.stat-bar span { white-space: nowrap; }
-.stat-bar b { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
+/* The small bar of numbers at the top of the Dashboard: one cell each, with a line in between */
+.stat-bar { display: flex; flex-wrap: wrap; margin: 0 0 1.25rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; color: var(--muted); font-size: 0.88rem; }
+.stat-bar span { flex: 1 1 auto; display: flex; align-items: baseline; justify-content: center; gap: 0.45rem; padding: 0.65rem 1rem; margin: 0 -1px -1px 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.stat-bar b { color: var(--text); font-size: 1.05rem; font-weight: 650; font-variant-numeric: tabular-nums; }

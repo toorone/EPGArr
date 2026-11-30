@@ -4,6 +4,13 @@ Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.13.2 — 2026-11-30: Dashboard bar, Activity cards
+
+### Changed
+- Dashboard: the numbers in the bar at the top are set apart, with a line
+  between them.
+- Activity: its numbers are cards again.
+
 ## 0.13.1 — 2026-11-30: memory, everywhere else
 
 ### Changed
