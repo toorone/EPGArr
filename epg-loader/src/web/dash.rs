@@ -145,7 +145,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap) -> Response
         let (url, gz) = guide_urls(&headers, g);
         let st = guide_status(&app, g);
         let built = st_i64(&st, "built_at_unix");
-        let (pill, label) = super::common::guide_state(g, &st, now_building);
+        let (pill, label) = super::common::guide_state(g, &st, &now_building);
         let h = g.refresh_hours.filter(|h| *h > 0.0).unwrap_or(hours);
         let next = if built > 0 && g.enabled { (timeutil::now_unix().max(built + (h * 3600.0).round() as i64) + 899) / 900 * 900 } else { 0 };
         let uid = format!("url-{}", g.slug);

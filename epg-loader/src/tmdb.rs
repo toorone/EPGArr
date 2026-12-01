@@ -439,13 +439,19 @@ pub struct StreamOutcome {
     pub deferred: usize,
 }
 
+/// One pace for the whole program: guides built at the same time share it.
+fn rate_limiter() -> &'static RateLimiter {
+    static ONE: std::sync::OnceLock<RateLimiter> = std::sync::OnceLock::new();
+    ONE.get_or_init(RateLimiter::new)
+}
+
 pub struct Tmdb {
     client: reqwest::Client,
     auth: Auth,
     language: String,
     country: String,
     concurrency: usize,
-    limiter: RateLimiter,
+    limiter: &'static RateLimiter,
     requests: AtomicUsize,
     auth_failed: AtomicBool,
 }
@@ -458,7 +464,7 @@ impl Tmdb {
             language: language.to_string(),
             country: country.to_string(),
             concurrency: concurrency.max(1),
-            limiter: RateLimiter::new(),
+            limiter: rate_limiter(),
             requests: AtomicUsize::new(0),
             auth_failed: AtomicBool::new(false),
         }

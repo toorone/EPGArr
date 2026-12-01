@@ -104,7 +104,7 @@ pub async fn page_get(State(app): State<Shared>, headers: HeaderMap, Query(q): Q
         .map(|g| {
             let st = guide_status(&app, g);
             let built = st_i64(&st, "built_at_unix");
-            let (pill, label) = super::common::guide_state(g, &st, building);
+            let (pill, label) = super::common::guide_state(g, &st, &building);
             format!(
                 r#"<tr><td><strong>{name}</strong></td><td><span class="pill pill-{pill}" data-live="as-{id}">{label}</span></td><td data-live="aw-{id}">{when}</td><td data-live="ac-{id}">{ch}</td><td class="row-actions"><form method="post" action="guides" class="inline act-gbuild">{csrf}<input type="hidden" name="action" value="build_guide"><input type="hidden" name="back" value="activity"><input type="hidden" name="id" value="{id}"><button class="secondary"{dis}>Build now</button></form></td></tr>"#,
                 name = esc(&g.name),

@@ -4,6 +4,18 @@ Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.13.3 — 2026-12-01: guides built at the same time
+
+### Changed
+- **Build all guides now** builds the guides at the same time, up to four at
+  once (fewer on a machine with fewer processors, at least two); more guides
+  follow as the first ones are done. Scheduled builds and the rebuild after the
+  background lookups do the same. Each guide shows "In progress" while it is
+  built.
+- While several are built, each line in the log starts with the guide's name.
+- The guides share one pace for TMDB and TVmaze, and shared lists (logos, IMDb)
+  are downloaded once.
+
 ## 0.13.2 — 2026-11-30: Dashboard bar, Activity cards
 
 ### Changed

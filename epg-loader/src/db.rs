@@ -750,14 +750,15 @@ pub fn runs_cut_short(conn: &Connection, guide_id: i64) -> usize {
     n
 }
 
-/// The guide being built (call only while a build runs: an interrupted run looks the same).
-pub fn building_guide(conn: &Connection) -> Option<i64> {
-    conn.query_row("SELECT guide_id FROM runs WHERE finished_at IS NULL ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).ok()
+/// The guides being built (call only while a build runs: an interrupted run looks the same).
+pub fn building_guides(conn: &Connection) -> Vec<i64> {
+    let Ok(mut st) = conn.prepare("SELECT DISTINCT guide_id FROM runs WHERE finished_at IS NULL AND guide_id IS NOT NULL ORDER BY guide_id") else {
+        return Vec::new();
+    };
+    st.query_map([], |r| r.get(0)).map(|r| r.flatten().collect()).unwrap_or_default()
 }
 
 pub fn start_run(conn: &Connection, guide_id: i64, now: i64) -> Result<i64> {
-    // We hold the build lock, so any unfinished run was interrupted.
-    close_open_runs(conn, now)?;
     conn.execute("INSERT INTO runs (started_at, guide_id) VALUES (?1, ?2)", params![now, guide_id])?;
     Ok(conn.last_insert_rowid())
 }
@@ -857,6 +858,7 @@ mod tests {
         assert_eq!(o.channels["B.uk"].group.as_deref(), Some("News"));
 
         let id = start_run(&conn, 1, 100).unwrap();
+        close_open_runs(&conn, 200).unwrap();
         let id2 = start_run(&conn, 1, 200).unwrap();
         let err: Option<String> = conn.query_row("SELECT error FROM runs WHERE id = ?1", [id], |r| r.get(0)).unwrap();
         assert_eq!(err.as_deref(), Some("interrupted"));
@@ -1010,11 +1012,14 @@ mod tests {
     fn the_guide_being_built() {
         let conn = open_memory();
         conn.execute("INSERT INTO guides (name, slug, sort_order) VALUES ('A', 'a', 0), ('B', 'b', 1)", []).unwrap();
-        assert_eq!(building_guide(&conn), None);
+        assert!(building_guides(&conn).is_empty());
         let run = start_run(&conn, 2, 100).unwrap();
-        assert_eq!(building_guide(&conn), Some(2));
+        assert_eq!(building_guides(&conn), [2]);
+        let other = start_run(&conn, 1, 100).unwrap();
+        assert_eq!(building_guides(&conn), [1, 2], "at the same time, and neither ends the other");
+        conn.execute("DELETE FROM runs WHERE id = ?1", [other]).unwrap();
         conn.execute("UPDATE runs SET finished_at = 200, ok = 1 WHERE id = ?1", [run]).unwrap();
-        assert_eq!(building_guide(&conn), None);
+        assert!(building_guides(&conn).is_empty());
     }
 
     #[test]

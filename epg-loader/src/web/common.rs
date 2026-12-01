@@ -118,18 +118,18 @@ pub fn source_label(src: &str) -> String {
     }
 }
 
-/// The guide being built now, if any.
-pub fn building_now(app: &App) -> Option<i64> {
+/// The guides being built now.
+pub fn building_now(app: &App) -> Vec<i64> {
     if super::jobs::build_running(app) {
-        app.db().ok().and_then(|c| crate::db::building_guide(&c))
+        app.db().map(|c| crate::db::building_guides(&c)).unwrap_or_default()
     } else {
-        None
+        Vec::new()
     }
 }
 
 /// A guide's status as (pill class, words): the same on every page.
-pub fn guide_state(g: &crate::db::Guide, st: &serde_json::Value, building: Option<i64>) -> (&'static str, &'static str) {
-    if building == Some(g.id) {
+pub fn guide_state(g: &crate::db::Guide, st: &serde_json::Value, building: &[i64]) -> (&'static str, &'static str) {
+    if building.contains(&g.id) {
         ("building", "In progress")
     } else if !g.enabled {
         ("off", "Off")

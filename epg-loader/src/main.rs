@@ -14,6 +14,14 @@
 //! cache, run history), rules.toml, build.lock and cache/. Only the guides
 //! (guides/<slug>.xml, .xml.gz and status-<id>.json) are written to the output dir.
 
+/// Like the usual ones, but a line names its guide while several are built at the same time.
+macro_rules! println {
+    ($($t:tt)*) => { crate::say(false, format_args!($($t)*)) };
+}
+macro_rules! eprintln {
+    ($($t:tt)*) => { crate::say(true, format_args!($($t)*)) };
+}
+
 mod checks;
 mod config;
 mod db;
@@ -48,6 +56,15 @@ use crate::config::{ChannelsFile, Config, LogoSource};
 use crate::groups::{GroupInput, Rules};
 use crate::tmdb::{LookupKey, Tmdb, TmdbCache, TmdbInfo};
 use crate::xmltv::ProgPlan;
+
+thread_local! {
+    /// "[name] " in front of the lines of a guide built next to others.
+    static LINE_PREFIX: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+fn say(err: bool, text: std::fmt::Arguments) {
+    LINE_PREFIX.with_borrow(|p| if err { std::eprintln!("{p}{text}") } else { std::println!("{p}{text}") });
+}
 
 /// Set when the build should stop: the cancel file appeared or SIGTERM arrived.
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -572,7 +589,19 @@ fn guide_config(cfg: &Config, g: &db::Guide) -> Config {
     c
 }
 
-/// Build one guide (--guide), or every enabled guide in order (with
+/// Guides built at the same time, at most.
+const MAX_PARALLEL: usize = 4;
+
+/// Lists that every guide needs (logos, IMDb) are downloaded by one; the others then use its copy.
+static SHARED_LISTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// TVmaze's pace is for the whole program: one guide at a time.
+static TVMAZE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The guide tables are replaced by one guide at a time (the database has one writer).
+static STORE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// So a guide may have to wait for the others' turn.
+const STORE_WAIT: Duration = Duration::from_secs(600);
+
+/// Build one guide (--guide), or every enabled guide, several at the same time (with
 /// `scheduled` (the built-in scheduler), only those whose refresh interval has passed). A guide that
 /// fails does not stop the others; a cancel stops them all.
 async fn build_guides(conn: &Connection, cfg: &Config, only: Option<&str>, scheduled: bool, opts: Opts) -> Result<Outcome> {
@@ -585,6 +614,7 @@ async fn build_guides(conn: &Connection, cfg: &Config, only: Option<&str>, sched
         None => all.iter().filter(|g| g.enabled).collect(),
     };
     let mut failed: Vec<String> = Vec::new();
+    let mut todo: Vec<(&db::Guide, Config)> = Vec::new();
     for g in list {
         let gcfg = guide_config(cfg, g);
         if scheduled && !is_due(conn, g.id, &gcfg) {
@@ -598,21 +628,85 @@ async fn build_guides(conn: &Connection, cfg: &Config, only: Option<&str>, sched
             failed.push(g.name.clone());
             continue;
         }
-        println!("=== {} - Guide \"{}\" ({}) ===", timeutil::format_utc(timeutil::now_unix()), g.name, g.slug);
-        match build_once(conn, &gcfg, &Target::new(g, &cfg.output_dir), opts).await {
-            Ok(Outcome::Built) => {}
-            Ok(Outcome::Busy) => return Ok(Outcome::Busy),
-            Err(e) if e.downcast_ref::<Cancelled>().is_some() => return Err(e),
-            Err(e) => {
-                eprintln!("error: guide \"{}\" failed: {e:#}", g.name);
-                failed.push(g.name.clone());
+        todo.push((g, gcfg));
+    }
+    if !todo.is_empty() {
+        let Some(_lock) = acquire_lock(&cfg.base_dir)? else {
+            return Ok(Outcome::Busy);
+        };
+        // A cancel file left from an earlier run must not stop this one.
+        let flag = cfg.base_dir.join(CANCEL_FILE);
+        std::fs::remove_file(&flag).ok();
+        CANCEL.store(false, Ordering::Relaxed);
+        if !opts.dry_run {
+            // We hold the build lock, so any unfinished run was interrupted.
+            db::close_open_runs(conn, timeutil::now_unix())?;
+        }
+        let watcher = tokio::spawn(watch_cancel(flag.clone()));
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let at_once = cores.clamp(2, MAX_PARALLEL).min(todo.len());
+        if at_once > 1 {
+            println!("Building {} guides, {at_once} at the same time", todo.len());
+        }
+        let several = todo.len() > 1;
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        // Each guide on a thread of its own: reading and writing it keeps a processor busy.
+        let results: Vec<(String, Result<()>)> = tokio::task::block_in_place(|| {
+            std::thread::scope(|sc| {
+                let workers: Vec<_> = (0..at_once)
+                    .map(|_| {
+                        sc.spawn(|| {
+                            let mut done = Vec::new();
+                            while let Some((g, gcfg)) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                                if is_cancelled() {
+                                    done.push((g.name.clone(), Err(Cancelled.into())));
+                                    continue;
+                                }
+                                if several {
+                                    LINE_PREFIX.set(format!("[{}] ", g.name));
+                                }
+                                println!("=== {} - Guide \"{}\" ({}) ===", timeutil::format_utc(timeutil::now_unix()), g.name, g.slug);
+                                let r = build_alone(gcfg, &Target::new(g, &cfg.output_dir), opts);
+                                if let Err(e) = &r {
+                                    if e.downcast_ref::<Cancelled>().is_none() {
+                                        eprintln!("error: guide \"{}\" failed: {e:#}", g.name);
+                                    }
+                                }
+                                done.push((g.name.clone(), r));
+                            }
+                            done
+                        })
+                    })
+                    .collect();
+                workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|_| vec![("?".into(), Err(anyhow::anyhow!("the build crashed")))])).collect()
+            })
+        });
+        watcher.abort();
+        std::fs::remove_file(&flag).ok();
+        let mut cancelled = None;
+        for (name, r) in results {
+            match r {
+                Ok(()) => {}
+                Err(e) if e.downcast_ref::<Cancelled>().is_some() => cancelled = Some(e),
+                Err(_) => failed.push(name),
             }
+        }
+        if let Some(e) = cancelled {
+            return Err(e);
         }
     }
     if !failed.is_empty() {
         bail!("{} guide(s) failed: {}", failed.len(), failed.join(", "));
     }
     Ok(Outcome::Built)
+}
+
+/// One guide on this thread, with its own database connection.
+fn build_alone(cfg: &Config, target: &Target, opts: Opts) -> Result<()> {
+    let conn = db::open(&cfg.base_dir)?;
+    conn.busy_timeout(STORE_WAIT)?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().context("starting the build")?;
+    rt.block_on(build_once(&conn, cfg, target, opts))
 }
 
 /// The most memory this process has used so far, in MB (Linux).
@@ -650,17 +744,10 @@ async fn scheduled_build(conn: &Connection, data_dir: &Path, output_dir: Option<
     Ok(())
 }
 
-/// Take the lock, record the run, build one guide, and record the result.
-async fn build_once(conn: &Connection, cfg: &Config, target: &Target, opts: Opts) -> Result<Outcome> {
-    let Some(_lock) = acquire_lock(&cfg.base_dir)? else {
-        return Ok(Outcome::Busy);
-    };
+/// Record the run, build one guide, and record the result. The build lock is held.
+async fn build_once(conn: &Connection, cfg: &Config, target: &Target, opts: Opts) -> Result<()> {
     let started = Instant::now();
     let now = timeutil::now_unix();
-    // A cancel file left from an earlier run must not stop this one.
-    let flag = cfg.base_dir.join(CANCEL_FILE);
-    std::fs::remove_file(&flag).ok();
-    CANCEL.store(false, Ordering::Relaxed);
     let run_id = if opts.dry_run {
         None
     } else {
@@ -671,12 +758,9 @@ async fn build_once(conn: &Connection, cfg: &Config, target: &Target, opts: Opts
         .ok();
         Some(db::start_run(conn, target.id, now)?)
     };
-    let watcher = tokio::spawn(watch_cancel(flag.clone()));
     let result = run(conn, cfg, target, opts, started).await;
-    watcher.abort();
-    std::fs::remove_file(&flag).ok();
     let Some(run_id) = run_id else {
-        return result.map(|_| Outcome::Built);
+        return result.map(|_| ());
     };
     let end = timeutil::now_unix();
     match result {
@@ -699,7 +783,7 @@ async fn build_once(conn: &Connection, cfg: &Config, target: &Target, opts: Opts
                     summary_json: &summary,
                 },
             )?;
-            Ok(Outcome::Built)
+            Ok(())
         }
         Err(e) => {
             let cancelled = e.downcast_ref::<Cancelled>().is_some();
@@ -1207,6 +1291,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     check_cancel()?;
 
     // 2. Channel logos
+    let lists = SHARED_LISTS.lock().await;
     let logo_index = if cfg.logo_source == LogoSource::IptvOrg {
         match logos::LogoIndex::load(&client, &cfg.iptv_logos_url, &cfg.iptv_channels_url, &cfg.cache_dir).await {
             Ok(i) => Some(i),
@@ -1234,6 +1319,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     } else {
         None
     };
+    drop(lists);
     check_cancel()?;
     // Priority: the feed's own logo (never replaced), an override, tv-logos, then iptv-org.
     let (mut logos_detected, mut logos_inserted) = (0usize, 0usize);
@@ -1403,6 +1489,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
     let mut imdb_map: HashMap<String, (f64, i64)> = HashMap::new();
     if cfg.imdb_ratings {
         if !opts.no_tmdb {
+            let _lists = SHARED_LISTS.lock().await;
             if let Err(e) = imdb::refresh(conn, &client, &cfg.imdb_ratings_url).await {
                 warnings.push(format!("IMDb ratings not updated (the stored ones are used): {e:#}"));
             }
@@ -1424,6 +1511,10 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
             let total = todo.len();
             println!("TVmaze: {total} series to look up (up to {}s now; the background lookups do the rest)", cfg.tvmaze_time_budget);
             let deadline = Instant::now() + Duration::from_secs(cfg.tvmaze_time_budget);
+            // Waiting for another guide's lookups counts; what they found is used here too.
+            let _turn = TVMAZE.lock().await;
+            tvm = tvmaze::Cache::load(conn)?;
+            let todo = tvmaze::candidates(wanted.values(), &cache, &tvm);
             let (n, f) = tvmaze::lookup_all(&client, &cfg.tvmaze_url, &mut tvm, conn, todo, Some(deadline), &CANCEL).await;
             println!("TVmaze: {n} looked up, {f} found");
             tvmaze_lookups = n;
@@ -1489,7 +1580,10 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         if let Err(e) = db::set_logo_sources(conn, target.id, &logo_sources) {
             errors.push(format!("saving where each logo came from: {e:#}"));
         }
-        match store_guide(conn, target.id, &guide_channels, &channel_logo, &overrides, &mut spool, now) {
+        let store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+        let stored = store_guide(conn, target.id, &guide_channels, &channel_logo, &overrides, &mut spool, now);
+        drop(store);
+        match stored {
             Ok((c, n)) => {
                 println!("Guide page tables: {c} channels, {n} programmes");
                 // What was changed in the TV Guide while this build ran is not lost from it.
@@ -1563,7 +1657,7 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
             target.xml.display(),
             xml_bytes,
             status.duration_secs,
-            peak_memory_mb().map(|m| format!(", with at most {m} MB of memory")).unwrap_or_default()
+            peak_memory_mb().map(|m| format!(", the builds used at most {m} MB of memory")).unwrap_or_default()
         );
     }
     Ok(status)
