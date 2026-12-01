@@ -4,6 +4,20 @@ Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.13.5 — 2026-12-01: documentation
+
+### Added
+- **[DOCUMENTATION.md](DOCUMENTATION.md)**: how to install, use and look after
+  EPGarr, every page and setting, linked at the top of the GitHub page. It is
+  updated with every release.
+
+### Changed
+- The program's own README (epg-loader) is brought up to date and points to it.
+
+### Fixed
+- Deleting a guide also removes its list of sports matches waiting to be looked up.
+- The message after **Test source** says where the result shows.
+
 ## 0.13.4 — 2026-12-01: identify with every service
 
 ### Added

@@ -8,6 +8,8 @@ Point it at one or more XMLTV guide sources and it fills in what they're missing
 
 Everything is set up in the web page: guides, users, backups, and a TV Guide you can browse. It runs as a single Docker container, with nothing else to install.
 
+**📖 [Documentation](DOCUMENTATION.md)**: every page, setting and function explained, from installing to fixing problems. [What changed in each version](CHANGELOG.md).
+
 ## Install
 
 The image is published on GitHub as `ghcr.io/toorone/epgarr:latest` (every push to `main` updates it).

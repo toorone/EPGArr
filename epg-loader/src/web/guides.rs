@@ -398,7 +398,7 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
                 if guides.len() <= 1 {
                     app.flash(&ctx, "error", "This is the only guide, so it cannot be deleted. Turn it off instead.");
                 } else {
-                    for t in ["guide_programmes", "guide_channels", "runs", "tmdb_wanted", "missing_logos", "channel_logo_sources"] {
+                    for t in ["guide_programmes", "guide_channels", "runs", "tmdb_wanted", "sports_wanted", "missing_logos", "channel_logo_sources"] {
                         let _ = conn.execute(&format!("DELETE FROM {t} WHERE guide_id = ?1"), params![g.id]);
                     }
                     let _ = conn.execute("DELETE FROM guides WHERE id = ?1", params![g.id]);
@@ -421,7 +421,7 @@ pub async fn page_post(State(app): State<Shared>, headers: HeaderMap, req: axum:
         "test_guide" => {
             if let Some(g) = &g {
                 match jobs::start_guide_check(&app, &g.slug) {
-                    e if e.is_empty() => app.flash(&ctx, "ok", format!("Testing the source of \"{}\". Reload this page in a few seconds for the result.", g.name)),
+                    e if e.is_empty() => app.flash(&ctx, "ok", format!("Testing the source of \"{}\". The result shows on its card in a few seconds.", g.name)),
                     e => app.flash(&ctx, "error", e),
                 }
             }
