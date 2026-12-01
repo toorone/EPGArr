@@ -32,7 +32,9 @@ const BUDGET_GRACE: Duration = Duration::from_secs(10);
 #[serde(default)]
 pub struct TmdbInfo {
     pub found: bool,
-    /// "movie" or "tv"
+    /// Where a match made by hand comes from: "tmdb" (or empty), "imdb", "tvmaze", "sportsdb".
+    pub service: String,
+    /// "movie" or "tv" (TheSportsDB: "sports" or "team")
     pub media_type: String,
     pub id: u64,
     pub name: String,
@@ -53,7 +55,9 @@ impl TmdbInfo {
             .as_deref()
             .map(str::trim)
             .filter(|p| !p.is_empty())
-            .map(|p| format!("{IMAGE_BASE}{p}"))
+            // Other services give whole addresses.
+            .map(|p| if p.starts_with('/') { format!("{IMAGE_BASE}{p}") } else { p.to_string() })
+            .filter(|u| crate::source::is_web_link(u))
     }
 
     pub fn rating_system(&self) -> &'static str {
@@ -167,6 +171,7 @@ impl TmdbCache {
                     fetched_at: r.get::<_, i64>(9)?.max(0) as u64,
                     imdb_id: r.get(10)?,
                     imdb_checked: r.get::<_, i64>(11)? != 0,
+                    service: String::new(),
                 },
             )))
         })?;
@@ -285,7 +290,7 @@ fn search_results(v: &Value, kind: &str) -> Vec<Value> {
 
 fn load_manual(conn: &Connection) -> Result<HashMap<String, TmdbInfo>> {
     let mut st = conn.prepare(
-        "SELECT norm_title, media_type, tmdb_id, name, poster_path, rating, genres, overview, imdb_id, set_at FROM tmdb_manual",
+        "SELECT norm_title, media_type, tmdb_id, name, poster_path, rating, genres, overview, imdb_id, set_at, service FROM tmdb_manual",
     )?;
     let rows = st.query_map([], |r| {
         Ok((
@@ -302,6 +307,7 @@ fn load_manual(conn: &Connection) -> Result<HashMap<String, TmdbInfo>> {
                 imdb_id: r.get(8)?,
                 fetched_at: r.get::<_, i64>(9)?.max(0) as u64,
                 imdb_checked: true,
+                service: r.get(10)?,
             },
         ))
     })?;
@@ -321,8 +327,8 @@ pub fn manual_for_title(conn: &Connection, title: &str) -> Option<TmdbInfo> {
 /// Remember `info` as the TMDB match for every programme called `title`.
 pub fn save_manual(conn: &Connection, title: &str, info: &TmdbInfo) -> Result<()> {
     conn.execute(
-        "INSERT OR REPLACE INTO tmdb_manual (norm_title, title, media_type, tmdb_id, name, poster_path, rating, genres, overview, imdb_id, set_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT OR REPLACE INTO tmdb_manual (norm_title, title, media_type, tmdb_id, name, poster_path, rating, genres, overview, imdb_id, set_at, service)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             normalize_words(title),
             title.trim(),
@@ -334,7 +340,8 @@ pub fn save_manual(conn: &Connection, title: &str, info: &TmdbInfo) -> Result<()
             join_genres(&info.genre_ids),
             info.overview,
             info.imdb_id,
-            crate::timeutil::now_unix()
+            crate::timeutil::now_unix(),
+            if info.service.is_empty() { "tmdb" } else { info.service.as_str() }
         ],
     )?;
     Ok(())
@@ -582,7 +589,18 @@ impl Tmdb {
         Ok(info)
     }
 
-    /// Search TMDB for the "Identify on TMDB" dialog: `kind` is multi, movie or tv.
+    /// The title with this IMDb id, or None.
+    pub async fn by_imdb(&self, imdb_id: &str) -> Result<Option<TmdbInfo>> {
+        let v = self.get_json(&format!("/find/{imdb_id}"), &[("external_source", "imdb_id")]).await?;
+        for (list, kind) in [("movie_results", "movie"), ("tv_results", "tv")] {
+            if let Some(id) = v.get(list).and_then(Value::as_array).and_then(|a| a.first()).and_then(|r| r.get("id")).and_then(Value::as_u64) {
+                return Ok(Some(self.by_id(kind, id).await?));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Search TMDB for the Identify dialog: `kind` is multi, movie or tv.
     pub async fn search(&self, query: &str, kind: &str) -> Result<Vec<Value>> {
         let kind = if matches!(kind, "movie" | "tv") { kind } else { "multi" };
         let v = self
@@ -765,6 +783,7 @@ fn info_from_result(r: &Value, now: u64) -> TmdbInfo {
     let media_type = r.get("media_type").and_then(Value::as_str).unwrap_or("").to_string();
     let name_key = if media_type == "movie" { "title" } else { "name" };
     TmdbInfo {
+        service: String::new(),
         found: true,
         id: r.get("id").and_then(Value::as_u64).unwrap_or(0),
         name: r.get(name_key).and_then(Value::as_str).unwrap_or("").to_string(),

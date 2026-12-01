@@ -281,6 +281,16 @@ struct Status {
     /// Posters from TheSportsDB (included in posters_added), and matches still to look up there.
     posters_from_sportsdb: usize,
     sportsdb_pending: usize,
+    descs_from_tvmaze: usize,
+    /// Of those added, from matches made by hand.
+    posters_by_hand: usize,
+    ratings_by_hand: usize,
+    descs_by_hand: usize,
+    /// What the source itself had.
+    posters_in_source: usize,
+    ratings_in_source: usize,
+    descs_in_source: usize,
+    stars_in_source: usize,
     /// Size of the written guide files.
     xml_bytes: usize,
     gz_bytes: usize,
@@ -998,6 +1008,16 @@ struct Added {
     imdb: usize,
     posters_tvmaze: usize,
     posters_sportsdb: usize,
+    descs_tvmaze: usize,
+    /// From matches made by hand.
+    hand_posters: usize,
+    hand_ratings: usize,
+    hand_descs: usize,
+    /// What the source itself had.
+    source_posters: usize,
+    source_ratings: usize,
+    source_descs: usize,
+    source_stars: usize,
 }
 
 /// Plans what to add to each programme, from the lookups done before.
@@ -1038,12 +1058,14 @@ impl Planner<'_> {
                     plan.icon = Some(u);
                     plan.replace_icon = by_hand;
                     a.posters += 1;
+                    a.hand_posters += by_hand as usize;
                 }
             }
             if !p.has_rating {
                 if let Some(c) = &info.certification {
                     plan.rating = Some((info.rating_system().to_string(), c.clone()));
                     a.ratings += 1;
+                    a.hand_ratings += by_hand as usize;
                 }
             }
             if !p.has_desc {
@@ -1052,6 +1074,7 @@ impl Planner<'_> {
                     if !d.is_empty() {
                         plan.desc = Some(d);
                         a.descs += 1;
+                        a.hand_descs += by_hand as usize;
                     }
                 }
             }
@@ -1070,6 +1093,7 @@ impl Planner<'_> {
                 if let Some(d) = s.summary.as_deref().map(|d| tmdb::short_desc(d, DESC_MAX_CHARS)).filter(|d| !d.is_empty()) {
                     plan.desc = Some(d);
                     a.descs += 1;
+                    a.descs_tvmaze += 1;
                 }
             }
         }
@@ -1081,6 +1105,10 @@ impl Planner<'_> {
                 a.posters_sportsdb += 1;
             }
         }
+        a.source_posters += (p.has_icon && !plan.replace_icon) as usize;
+        a.source_ratings += p.has_rating as usize;
+        a.source_descs += p.has_desc as usize;
+        a.source_stars += p.has_star as usize;
         let group = groups::choose_group(
             &GroupInput {
                 override_group: override_group(self.choose.overrides, &p.channel),
@@ -1640,6 +1668,14 @@ async fn run(conn: &Connection, cfg: &Config, target: &Target, opts: Opts, start
         tvmaze_deferred,
         posters_from_sportsdb: a.posters_sportsdb,
         sportsdb_pending,
+        descs_from_tvmaze: a.descs_tvmaze,
+        posters_by_hand: a.hand_posters,
+        ratings_by_hand: a.hand_ratings,
+        descs_by_hand: a.hand_descs,
+        posters_in_source: a.source_posters,
+        ratings_in_source: a.source_ratings,
+        descs_in_source: a.source_descs,
+        stars_in_source: a.source_stars,
         xml_bytes,
         gz_bytes,
         errors_total: errors.total,

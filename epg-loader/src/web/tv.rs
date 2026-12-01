@@ -193,7 +193,7 @@ fn feed(conn: &Connection, gid: i64, q: &HashMap<String, String>) -> anyhow::Res
         return Ok(match row {
             Some(mut v) => {
                 let title = v["title"].as_str().unwrap_or("").to_string();
-                v["tmdb"] = super::tmdbapi::current_match(conn, &title);
+                v["match"] = super::identify::current_match(conn, &title);
                 (StatusCode::OK, v)
             }
             None => (StatusCode::NOT_FOUND, json!({ "error": "not found" })),

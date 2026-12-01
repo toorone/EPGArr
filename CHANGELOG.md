@@ -4,6 +4,25 @@ Every change to EPGarr is written down here, newest first. Each release lists
 what was added, changed, fixed and removed, and anything you must do when you
 update.
 
+## 0.13.4 — 2026-12-01: identify with every service
+
+### Added
+- TV Guide: **Identify** works with **TMDB, IMDb, TVmaze and TheSportsDB** (matches
+  and teams), each on its own tab. A match made on any of them is used for every
+  programme with that title, in all guides and in every build, like the TMDB ones
+  before. IMDb offers no search to other programs: find the title on imdb.com
+  with the link and paste its address. TVmaze and TheSportsDB need no TMDB key.
+- The programme panel says on which service a programme was found.
+- Activity: **Found by service**, a table of what each service was asked, found
+  and did not find, and how many programmes got a poster, age rating, star
+  rating or description from your sources, TMDB, TVmaze, TheSportsDB, IMDb and
+  your own matches. Below it, the titles found and not found on each service,
+  with a filter.
+
+### When you update
+- Build all guides once: some numbers (what your sources had themselves, your own
+  matches) are counted from this version on.
+
 ## 0.13.3 — 2026-12-01: guides built at the same time
 
 ### Changed

@@ -202,6 +202,10 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (guide_id, query)
     ) WITHOUT ROWID;
     "#,
+    // 6: matches made by hand come from any service.
+    r#"
+    ALTER TABLE tmdb_manual ADD COLUMN service TEXT NOT NULL DEFAULT 'tmdb';
+    "#,
 ];
 
 pub fn open(data_dir: &Path) -> Result<Connection> {

@@ -47,6 +47,8 @@
         $('sp-msg').textContent = d.sports_message || (d.sports_done < d.sports_total ? 'waiting for the background lookups' : 'all looked up');
         $('c-skipped').textContent = nf.format(d.skipped);
 
+        services(d.services);
+
         var box = $('act-recent');
         var sig = JSON.stringify(d.recent);
         if (d.recent.length && box.dataset.sig !== sig) {
@@ -81,6 +83,77 @@
         $('act-build-start').hidden = busy;
         document.querySelectorAll('.act-gbuild button').forEach(function (b) { if (!b.dataset.off) { b.dataset.off = b.disabled ? '1' : '0'; } b.disabled = busy || b.dataset.off === '1'; });
       }
+      // ---------- found by service: the table, and the titles behind it
+      var sv = { service: 'tmdb', found: '1', no: 0 };
+      function cell(tr, v, cls) { var td = document.createElement('td'); td.className = cls === undefined ? 'num' : cls; td.textContent = v == null ? '–' : typeof v === 'number' ? nf.format(v) : v; tr.appendChild(td); return td; }
+      function services(s) {
+        if (!s) return;
+        var hand = (s.by_hand || []).map(function (h) { return h.service + ' ' + nf.format(h.n); }).join(', ');
+        $('sv-hint').textContent = 'Left: titles looked up on each service. Right: programmes in your guides (' + nf.format(s.programmes) + ' in all) that got something from it, as of each guide\u2019s last build.'
+          + (s.complete ? '' : ' Build all guides once to fill in the numbers shown as \u2013 for your sources.') + (hand ? ' Set by you: ' + hand + '.' : '');
+        var body = $('sv-rows'), sig = JSON.stringify(s.rows);
+        if (body.dataset.sig === sig) return;
+        body.dataset.sig = sig;
+        body.textContent = '';
+        s.rows.forEach(function (r) {
+          var tr = document.createElement('tr');
+          cell(tr, r.name, '').style.fontWeight = '600';
+          cell(tr, r.asked);
+          var f = cell(tr, r.found);
+          if (r.asked && r.found != null && r.id !== 'hand') { var p = document.createElement('span'); p.className = 'muted'; p.textContent = ' ' + Math.round(r.found * 100 / r.asked) + '%'; f.appendChild(p); }
+          [r.missing, r.waiting, r.posters, r.ratings, r.stars, r.descs].forEach(function (v) { cell(tr, v); });
+          body.appendChild(tr);
+        });
+      }
+      function browse() {
+        var no = ++sv.no, out = $('sv-list');
+        fetch('api/found?service=' + sv.service + '&found=' + sv.found + '&q=' + encodeURIComponent($('sv-q').value.trim()), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-EPG-Live': '1' } })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (no !== sv.no) return;
+            out.textContent = '';
+            if (j.error) { $('sv-msg').textContent = j.error; return; }
+            $('sv-msg').textContent = !j.total ? 'No titles.' : nf.format(j.total) + ' title' + (j.total === 1 ? '' : 's') + (j.items.length < j.total ? '; the first ' + j.items.length + ' are shown. Type to filter.' : '.');
+            j.items.forEach(function (t) {
+              var el = document.createElement('div');
+              el.className = 'sv-item';
+              var pic = document.createElement(t.poster ? 'img' : 'div');
+              pic.className = 'sv-pic';
+              if (t.poster) { pic.src = t.poster; pic.alt = ''; pic.loading = 'lazy'; pic.referrerPolicy = 'no-referrer'; }
+              var tx = document.createElement('div'), a = document.createElement('strong'), b = document.createElement('span');
+              a.textContent = t.title;
+              b.className = 'muted';
+              b.textContent = [t.name.toLowerCase() !== t.title.toLowerCase() ? t.name : '', t.note].filter(Boolean).join(' \u00b7 ');
+              tx.appendChild(a); tx.appendChild(b);
+              el.title = t.title;
+              el.appendChild(pic); el.appendChild(tx);
+              out.appendChild(el);
+            });
+          })
+          .catch(function () { if (no === sv.no) $('sv-msg').textContent = 'The list could not be loaded.'; });
+      }
+      [['tmdb', 'TMDB'], ['tvmaze', 'TVmaze'], ['sportsdb', 'TheSportsDB'], ['imdb', 'IMDb'], ['hand', 'Set by you']].forEach(function (t, i) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = t[1];
+        b.className = i ? '' : 'on';
+        b.setAttribute('role', 'tab');
+        b.setAttribute('aria-selected', i ? 'false' : 'true');
+        b.addEventListener('click', function () {
+          sv.service = t[0];
+          $('sv-tabs').querySelectorAll('button').forEach(function (o) { o.classList.toggle('on', o === b); o.setAttribute('aria-selected', o === b ? 'true' : 'false'); });
+          $('sv-kind').hidden = t[0] === 'hand';
+          if (t[0] === 'hand') pick('1');
+          browse();
+        });
+        $('sv-tabs').appendChild(b);
+      });
+      function pick(f) { sv.found = f; $('sv-kind').querySelectorAll('button').forEach(function (o) { o.classList.toggle('on', o.dataset.f === f); }); }
+      $('sv-kind').querySelectorAll('button').forEach(function (b) { b.addEventListener('click', function () { pick(b.dataset.f); browse(); }); });
+      var svWait = 0;
+      $('sv-q').addEventListener('input', function () { clearTimeout(svWait); svWait = setTimeout(browse, 300); });
+      browse();
+
       render(data);
       $('act-log').scrollTop = $('act-log').scrollHeight;
       // live.js passes on what the server sends; "updated x ago" counts up in between.

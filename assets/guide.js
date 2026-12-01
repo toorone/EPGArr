@@ -419,81 +419,131 @@
       (p.categories || []).forEach(function (c) { tags.appendChild(make('span', 'g-tag', c)); });
       if (tags.childNodes.length) detail.appendChild(tags);
       detail.appendChild(make('p', 'g-d-desc', p.desc || 'No description.'));
-      if (window.EPG_ADMIN !== false) detail.appendChild(tmdbBox(p));
+      if (window.EPG_ADMIN !== false) detail.appendChild(matchBox(p));
     }).catch(function (e) {
       detail.textContent = '';
       detail.appendChild(make('p', 'bad-text', 'Could not load the details: ' + e.message));
     });
   }
-  // ---------- Identify on TMDB
+  // ---------- Identify: pick the right title on one of the services
 
-  function tmdbBox(p) {
+  var SERVICES = [
+    { id: 'tmdb', name: 'TMDB', kinds: [['multi', 'All'], ['movie', 'Movies'], ['tv', 'Series']], hint: 'Films and series.' },
+    { id: 'imdb', name: 'IMDb', kinds: [], hint: 'Find the title on imdb.com, then paste its address here.' },
+    { id: 'tvmaze', name: 'TVmaze', kinds: [], hint: 'Series and shows.' },
+    { id: 'sportsdb', name: 'TheSportsDB', kinds: [['event', 'Matches'], ['team', 'Teams']], hint: 'Sports matches (Arsenal vs Chelsea) and teams.' }
+  ];
+
+  function matchBox(p) {
     var box = make('div', 'g-tmdb');
-    var m = p.tmdb;
+    var m = p.match;
     var line = make('p', 'g-tmdb-now');
     if (m) {
-      line.appendChild(document.createTextNode('TMDB: '));
-      var a = make('a', '', m.name + (m.media_type === 'movie' ? ' (movie)' : ' (series)'));
-      a.href = m.url; a.target = '_blank'; a.rel = 'noopener';
+      line.appendChild(document.createTextNode(m.service_name + ': '));
+      var a = make(m.url ? 'a' : 'span', '', m.name + ' (' + m.kind + ')');
+      if (m.url) { a.href = m.url; a.target = '_blank'; a.rel = 'noopener'; }
       line.appendChild(a);
       line.appendChild(make('span', 'muted', m.manual ? ' · set by you' : ' · matched automatically'));
     } else {
-      line.appendChild(make('span', 'muted', 'Not matched on TMDB.'));
+      line.appendChild(make('span', 'muted', 'Not found on any service.'));
     }
     box.appendChild(line);
-    var b = make('button', 'secondary', m ? 'Change TMDB match' : 'Identify on TMDB');
+    var b = make('button', 'secondary', m ? 'Change match' : 'Identify');
     b.type = 'button';
     b.addEventListener('click', function () { identify(p); });
     box.appendChild(b);
     return box;
   }
 
-  var idDlg = null;
+  var idDlg = null, service = SERVICES[0], searchNo = 0;
   function csrf() { var f = el('logo-form'); return f ? f.dataset.csrf : ''; }
+  function kinds() { return idDlg.querySelector('.tm-kind'); }
+  function setService(id) {
+    service = SERVICES.filter(function (s) { return s.id === id; })[0] || SERVICES[0];
+    idDlg.querySelectorAll('.tm-services button').forEach(function (b) {
+      var on = b.dataset.service === service.id;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    var k = kinds();
+    k.textContent = '';
+    k.hidden = !service.kinds.length;
+    service.kinds.forEach(function (x, i) {
+      var b = make('button', i ? '' : 'on', x[1]);
+      b.type = 'button';
+      b.dataset.k = x[0];
+      b.addEventListener('click', function () {
+        k.querySelectorAll('button').forEach(function (o) { o.classList.toggle('on', o === b); });
+        runSearch();
+      });
+      k.appendChild(b);
+    });
+    var q = idDlg.querySelector('#tm-q'), imdb = service.id === 'imdb';
+    q.placeholder = imdb ? 'https://www.imdb.com/title/tt0411008/' : 'Title to search for';
+    // Each service keeps a fitting text: the title, or for IMDb an address.
+    q.value = imdb ? '' : (q.value && q.dataset.service !== 'imdb' ? q.value : idDlg.dataset.title);
+    q.dataset.service = service.id;
+    var find = idDlg.querySelector('#tm-imdb');
+    find.hidden = !imdb;
+    find.href = 'https://www.imdb.com/find/?s=tt&q=' + encodeURIComponent(idDlg.dataset.title);
+    idDlg.querySelector('#tm-go').textContent = imdb ? 'Look up' : 'Search';
+    idDlg.querySelector('#tm-results').textContent = '';
+    if (imdb) { searchNo++; msg(service.hint); q.focus(); } else { runSearch(); }
+  }
   function identify(p) {
     if (!idDlg) {
       idDlg = make('dialog', 'g-dialog tmdb-dialog');
-      idDlg.innerHTML = '<form class="guide-form" method="dialog"><div class="hero-head"><h2>Identify on TMDB</h2><button type="button" class="ghost" data-close aria-label="Close">&times;</button></div>'
+      idDlg.innerHTML = '<form class="guide-form" method="dialog"><div class="hero-head"><h2>Identify</h2><button type="button" class="ghost" data-close aria-label="Close">&times;</button></div>'
         + '<p class="hint" id="tm-for"></p>'
-        + '<div class="url-box"><input type="text" id="tm-q" placeholder="Title to search for" autocomplete="off">'
-        + '<span class="tm-kind" role="group" aria-label="Kind"><button type="button" data-k="multi" class="on">All</button><button type="button" data-k="movie">Movies</button><button type="button" data-k="tv">Series</button></span>'
+        + '<div class="logo-tabs tm-services" role="tablist" aria-label="Service"></div>'
+        + '<div class="url-box"><input type="text" id="tm-q" autocomplete="off" aria-label="Search">'
+        + '<span class="tm-kind" role="group" aria-label="Kind"></span>'
+        + '<a class="button secondary" id="tm-imdb" target="_blank" rel="noopener" hidden>Search IMDb ↗</a>'
         + '<button type="submit" id="tm-go">Search</button></div>'
         + '<p class="hint" id="tm-msg" role="status"></p><div class="tm-results" id="tm-results"></div>'
         + '<div class="form-actions"><button type="button" class="ghost" id="tm-clear" hidden>Back to automatic</button><button type="button" class="ghost" data-close>Close</button></div></form>';
       document.body.appendChild(idDlg);
-      idDlg.querySelectorAll('[data-close]').forEach(function (x) { x.addEventListener('click', function () { idDlg.close(); }); });
-      idDlg.querySelectorAll('.tm-kind button').forEach(function (k) {
-        k.addEventListener('click', function () {
-          idDlg.querySelectorAll('.tm-kind button').forEach(function (o) { o.classList.toggle('on', o === k); });
-          runSearch();
-        });
+      var tabs = idDlg.querySelector('.tm-services');
+      SERVICES.forEach(function (s) {
+        var b = make('button', '', s.name);
+        b.type = 'button';
+        b.dataset.service = s.id;
+        b.setAttribute('role', 'tab');
+        b.addEventListener('click', function () { setService(s.id); });
+        tabs.appendChild(b);
       });
+      idDlg.querySelectorAll('[data-close]').forEach(function (x) { x.addEventListener('click', function () { idDlg.close(); }); });
       idDlg.querySelector('form').addEventListener('submit', function (e) { e.preventDefault(); runSearch(); });
       idDlg.querySelector('#tm-clear').addEventListener('click', function () { post({ action: 'clear', title: idDlg.dataset.title }); });
     }
     idDlg.dataset.title = p.title || '';
     idDlg.dataset.id = p.id;
     idDlg.querySelector('#tm-for').textContent = 'Pick the right title for "' + (p.title || '') + '". It is used for every programme with this title, now and in future builds.';
-    idDlg.querySelector('#tm-q').value = p.title || '';
-    idDlg.querySelector('#tm-clear').hidden = !(p.tmdb && p.tmdb.manual);
-    idDlg.querySelector('#tm-results').textContent = '';
-    idDlg.querySelector('#tm-msg').textContent = '';
+    var q = idDlg.querySelector('#tm-q');
+    q.value = p.title || '';
+    q.dataset.service = '';
+    idDlg.querySelector('#tm-clear').hidden = !(p.match && p.match.manual);
     idDlg.showModal();
-    runSearch();
+    // Start where it was found, or with sports for a match.
+    setService(p.match && p.match.service !== 'imdb' ? p.match.service : (p.group === 'Sports' ? 'sportsdb' : 'tmdb'));
   }
   function msg(text, cls) { var m = idDlg.querySelector('#tm-msg'); m.className = 'hint ' + (cls || ''); m.textContent = text; }
+  function cap(t) { return t ? t.charAt(0).toUpperCase() + t.slice(1) : ''; }
   function runSearch() {
     var q = idDlg.querySelector('#tm-q').value.trim();
-    var k = idDlg.querySelector('.tm-kind .on').dataset.k;
+    var on = kinds().querySelector('.on');
     var out = idDlg.querySelector('#tm-results');
-    if (!q) { msg('Type a title to search for.'); return; }
-    msg('Searching TMDB…');
-    fetch('api/tmdb?q=' + encodeURIComponent(q) + '&type=' + k, { credentials: 'same-origin', cache: 'no-store' })
+    var no = ++searchNo;
+    out.textContent = '';
+    if (!q) { msg(service.id === 'imdb' ? service.hint : 'Type a title to search for.'); return; }
+    msg((service.id === 'imdb' ? 'Looking it up' : 'Searching ' + service.name) + '…');
+    fetch('api/identify?service=' + service.id + '&q=' + encodeURIComponent(q) + '&type=' + (on ? on.dataset.k : ''), { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (j) {
-        out.textContent = '';
+        // Another search was started meanwhile.
+        if (no !== searchNo) return;
         if (j.error) { msg(j.error, 'bad-text'); return; }
-        if (!j.results.length) { msg('Nothing found. Try another spelling, or the original title.'); return; }
+        if (!j.results.length) { msg('Nothing found on ' + service.name + '. Try another spelling, or another service.'); return; }
         msg(j.results.length + ' result' + (j.results.length > 1 ? 's' : '') + '. Pick the right one.');
         j.results.forEach(function (r) {
           var b = make('button', 'tm-item');
@@ -501,25 +551,24 @@
           if (r.poster) { var i = make('img'); i.src = r.poster; i.alt = ''; i.referrerPolicy = 'no-referrer'; i.loading = 'lazy'; b.appendChild(i); }
           else { b.appendChild(make('span', 'tm-noposter', '?')); }
           var t = make('span', 'tm-text');
-          var h = make('strong', '', r.name);
-          t.appendChild(h);
-          t.appendChild(make('span', 'tm-meta', [r.media_type === 'movie' ? 'Movie' : 'Series', r.year].filter(Boolean).join(' · ')));
+          t.appendChild(make('strong', '', r.name));
+          t.appendChild(make('span', 'tm-meta', [cap(r.what), r.year, r.note].filter(Boolean).join(' · ')));
           if (r.overview) t.appendChild(make('span', 'tm-ov', r.overview));
           b.appendChild(t);
           b.addEventListener('click', function () {
-            post({ action: 'set', title: idDlg.dataset.title, media_type: r.media_type, id: r.id });
+            post({ action: 'set', title: idDlg.dataset.title, service: r.service, kind: r.kind, id: r.id });
           });
           out.appendChild(b);
         });
       })
-      .catch(function () { msg('Could not reach EPGarr. Try again.', 'bad-text'); });
+      .catch(function () { if (no === searchNo) msg('Could not reach EPGarr. Try again.', 'bad-text'); });
   }
   function post(fields) {
     var fd = new FormData();
     fd.append('csrf', csrf());
     Object.keys(fields).forEach(function (k) { fd.append(k, fields[k]); });
     msg('Saving…');
-    fetch('api/tmdb', { method: 'POST', body: fd, credentials: 'same-origin' })
+    fetch('api/identify', { method: 'POST', body: fd, credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (j.error) { msg(j.error, 'bad-text'); return; }
@@ -643,7 +692,7 @@
     resetRows();
   });
 
-  // A build finished, or a logo or TMDB match changed (live.js): load the new data, keep your place.
+  // A build finished, or a logo or match changed (live.js): load the new data, keep your place.
   window.addEventListener('epg-guide-changed', function () {
     getJSON('channels=1').then(function (j) {
       if (j.empty || !S.dayStart) { return; }

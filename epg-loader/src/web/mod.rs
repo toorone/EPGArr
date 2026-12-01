@@ -18,7 +18,8 @@ pub mod logfile;
 pub mod logo;
 pub mod presets;
 pub mod settings;
-pub mod tmdbapi;
+pub mod identify;
+pub mod stats;
 pub mod tv;
 
 use axum::body::Body;
@@ -544,7 +545,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/live", get(live::socket))
         .route("/api/state", get(live::state))
         .route("/api/presets", get(presets::get))
-        .route("/api/tmdb", get(tmdbapi::get).post(tmdbapi::post))
+        .route("/api/identify", get(identify::get_api).post(identify::post_api))
+        .route("/api/found", get(stats::found))
         .route("/assets/{*rel}", get(assets))
         .route("/guides/{*rel}", get(guide_files))
         .route("/logos/{*rel}", get(logo_files))

@@ -944,3 +944,21 @@ table.compact td { vertical-align: middle; }
 .stat-bar { display: flex; flex-wrap: wrap; margin: 0 0 1.25rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; color: var(--muted); font-size: 0.88rem; }
 .stat-bar span { flex: 1 1 auto; display: flex; align-items: baseline; justify-content: center; gap: 0.45rem; padding: 0.65rem 1rem; margin: 0 -1px -1px 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; }
 .stat-bar b { color: var(--text); font-size: 1.05rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+/* Identify: one tab per service */
+.tm-services { margin: 0.7rem 0 0.6rem; flex-wrap: wrap; }
+.tmdb-dialog .tm-item img { object-fit: contain; }
+
+/* Activity: found by service */
+.sv-browse { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin: 1.2rem 0 0.3rem; }
+.sv-browse .logo-tabs, .sv-browse .tm-kind { margin: 0; }
+.sv-browse .logo-tabs { flex-wrap: wrap; }
+.sv-browse .tm-kind button { height: 34px; }
+.sv-browse input { flex: 1 1 200px; width: auto; min-width: 0; }
+.sv-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.5rem; max-height: 420px; overflow-y: auto; margin-top: 0.5rem; }
+.sv-item { display: flex; align-items: center; gap: 0.7rem; min-width: 0; padding: 0.4rem; border: 1px solid var(--line); border-radius: 10px; }
+.sv-pic { width: 36px; height: 54px; flex: none; border-radius: 5px; object-fit: contain; background: var(--line); }
+.sv-item > div:last-child { display: flex; flex-direction: column; min-width: 0; font-size: 0.85rem; }
+.sv-item strong, .sv-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sv-item span { font-size: 0.78rem; }
+[hidden].tm-kind { display: none; }

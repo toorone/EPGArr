@@ -144,6 +144,7 @@ pub fn tmdb_group(info: &TmdbInfo) -> Option<&'static str> {
     match info.media_type.as_str() {
         "movie" => Some("Movie"),
         "tv" => Some("Series"),
+        "sports" | "team" => Some("Sports"),
         _ => None,
     }
 }

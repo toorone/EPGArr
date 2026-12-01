@@ -303,9 +303,12 @@ fn clean_backup(d: &mut Value, data_dir: &std::path::Path) -> usize {
     });
     keep(&mut d["tables"]["tmdb_manual"], &|r| {
         let p = text(&r["poster_path"]);
-        ["movie", "tv"].contains(&text(&r["media_type"]).as_str())
+        let service = text(&r["service"]);
+        ["movie", "tv", "sports", "team"].contains(&text(&r["media_type"]).as_str())
+            && (r["service"].is_null() || super::identify::SERVICES.iter().any(|(i, _)| *i == service))
+            && (r["imdb_id"].is_null() || text(&r["imdb_id"]).bytes().all(|c| c.is_ascii_alphanumeric()))
             && r["tmdb_id"].as_i64().is_some_and(|i| i > 0)
-            && (p.is_empty() || (p.starts_with('/') && p.len() < 200 && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))))
+            && (p.is_empty() || crate::source::is_web_link(&p) || (p.starts_with('/') && p.len() < 200 && p.bytes().all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))))
     });
     keep(&mut d["users"], &|u| {
         let h = text(&u["hash"]);
@@ -996,9 +999,11 @@ mod tests {
                        {"id": 2, "name": "Bad", "slug": "b", "source_url": "/data/users.json"},
                        {"id": 3, "name": "Bad", "slug": "b", "source_url": "javascript:alert(1)"}],
             "channel_overrides": [{"channel_id": "A.us", "logo_url": "https://x/l.png", "group_name": ""}, {"channel_id": "B.us", "logo_url": "javascript:x", "group_name": ""}],
-            "tmdb_manual": [{"media_type": "movie", "tmdb_id": 5, "poster_path": "/a.jpg"}, {"media_type": "x", "tmdb_id": 5}]},
+            "tmdb_manual": [{"media_type": "movie", "tmdb_id": 5, "poster_path": "/a.jpg"}, {"media_type": "x", "tmdb_id": 5},
+                {"media_type": "tv", "tmdb_id": 5, "service": "tvmaze", "poster_path": "https://s/a.jpg", "imdb_id": "tt0411008"},
+                {"media_type": "tv", "tmdb_id": 5, "service": "evil"}, {"media_type": "tv", "tmdb_id": 5, "poster_path": "javascript:x"}]},
             "users": [{"username": "rob", "role": "admin", "hash": hash}, {"username": "x", "role": "root", "hash": "plain"}]});
-        assert_eq!(clean_backup(&mut d, std::path::Path::new("/data")), 9);
+        assert_eq!(clean_backup(&mut d, std::path::Path::new("/data")), 11);
         assert_eq!(d["tables"]["settings"].as_array().unwrap().len(), 1);
         assert_eq!(d["tables"]["guides"][0]["name"], "Ok");
         assert_eq!(d["users"].as_array().unwrap().len(), 1);
